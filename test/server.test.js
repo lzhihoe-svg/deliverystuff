@@ -880,6 +880,67 @@ console.log('\n== check-first pipeline (prepare → ❤️ → auto-push) ==');
     'editing the check after ❤️ re-dates the pushed parcel');
 }
 
+console.log('\n== 📮 retried uploads are harmless (idempotent server) ==');
+{
+  const { ctx, files } = makeEnv();
+  const live = () => Object.keys(files).filter(k => !files[k].trashed).length;
+
+  // a photo whose first try DID land (the answer got lost) is sent again
+  const j = ctx.addJob({ tab: 'postage', category: '', note: 'idem', customer: 'SN',
+    photos: [B64], thumbs: [B64], jsCount: 1, clientId: 'cIdem1' });
+  check(j.id === 'cIdem1', 'the job id is the client key — photos can be filed before the job exists');
+  const p1 = ctx.addPhotoToJob(j.id, 1, B64, B64);
+  const filesAfterFirst = live();
+  const p2 = ctx.addPhotoToJob(j.id, 1, B64, B64);
+  check(p2.duplicate === true && p2.photoId === p1.photoId && p2.thumbId === p1.thumbId,
+    'repeating a photo upload returns the SAME photo (no second copy on the job)');
+  check(live() === filesAfterFirst, 'the repeat left no extra file in Drive (its copy was discarded)');
+  check(ctx.getJobs('postage').find(x => x.id === j.id).photoIds.length === 2,
+    'the job still has exactly 2 photos');
+  // a late retry can never overwrite a slot that now holds something else
+  const other = ctx.getJobs('postage').find(x => x.id === j.id).photoIds[0];
+  ctx.addPhotoToJob(j.id, 0, B64, B64);
+  check(ctx.getJobs('postage').find(x => x.id === j.id).photoIds[0] === other,
+    'a late retry never clobbers a slot that is already filled');
+  // the job itself: same clientId twice = one job
+  const again = ctx.addJob({ tab: 'postage', category: '', note: 'idem', customer: 'SN',
+    photos: [B64], thumbs: [B64], jsCount: 1, clientId: 'cIdem1' });
+  check(again.id === j.id && ctx.getJobs('postage').filter(x => x.note === 'idem').length === 1,
+    'resending the whole post creates no second job');
+
+  // Done + proof sent twice: first proof and its time are kept
+  const d = ctx.addJob({ tab: 'delivery', category: 'bus', note: 'idem done', customer: 'SN', photos: [B64], thumbs: [B64] });
+  const r1 = ctx.updateStatus(d.id, 'done', B64, B64, null);
+  const liveAfterDone = live();
+  const tick = () => { const t = Date.now(); while (Date.now() === t); };
+  tick();
+  const r2 = ctx.updateStatus(d.id, 'done', B64, B64, null);
+  check(r2.duplicate === true && r2.proofPhotoId === r1.proofPhotoId && r2.doneAt === r1.doneAt,
+    'a repeated Done keeps the first proof and the ORIGINAL done time');
+  check(live() === liveAfterDone, 'the repeated proof left no extra file in Drive');
+  check(ctx.getJobs('delivery').find(x => x.id === d.id).doneAt === r1.doneAt, 'the sheet keeps the first done time (KPI stable)');
+  // a real retake still works — that path is updateProof
+  const rt = ctx.updateProof(d.id, B64, B64);
+  check(rt.proofPhotoId !== r1.proofPhotoId, 'a deliberate retake (updateProof) still replaces the proof');
+
+  // Sent bus sent twice: second answer is the same success, not an error
+  const s = ctx.addJob({ tab: 'postage', category: '', note: 'idem bus', customer: 'SN', photos: [B64, B64], thumbs: [B64, B64], jsCount: 1 });
+  const b1 = ctx.sentBus(s.id, B64, B64);
+  const liveAfterBus = live();
+  const b2 = ctx.sentBus(s.id, B64, B64);
+  check(b2.duplicate === true && b2.status === 'done' && b2.tab === 'delivery' && b2.proofPhotoId === b1.proofPhotoId,
+    'a repeated Sent bus answers success with the same proof (it used to throw)');
+  check(live() === liveAfterBus, 'and leaves no extra file in Drive');
+  // "Got sticker, No Job" sent twice AFTER the office solved it: stays solved
+  const st = ctx.reportStickerNoJob({ photos: [B64], thumbs: [B64], clientId: 'cStick9' });
+  ctx.solveProblem(st.id, B64, B64);
+  const st2 = ctx.reportStickerNoJob({ photos: [B64], thumbs: [B64], clientId: 'cStick9' });
+  check(st2.id === st.id && ctx.getJobs('postage').find(x => x.id === st.id).problem === 'printed',
+    'a repeated sticker report does not re-open a problem the office already solved');
+  const notPost = ctx.addJob({ tab: 'delivery', category: 'bus', note: 'not postage', customer: 'SN', photos: [B64], thumbs: [B64] });
+  throws(() => ctx.sentBus(notPost.id, B64, B64), 'a genuine non-postage job is still refused');
+}
+
 console.log('\n== 🚌 Sent bus (postage → delivery/bus, proof still required) ==');
 {
   const { ctx, files, folders } = makeEnv();

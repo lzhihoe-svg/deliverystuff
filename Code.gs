@@ -519,6 +519,14 @@ function addPhotoToJob(id, index, fullB64, thumbB64) {
     var thumbIds = JSON.parse(sh.getRange(row, 12).getValue() || '[]');
     while (photoIds.length <= index) photoIds.push('');
     while (thumbIds.length <= index) thumbIds.push('');
+    // IDEMPOTENT: this slot is already filled — an earlier try of this very
+    // upload did land (its answer got lost on the way back), or the list was
+    // edited since. Keep what is there, discard this copy, report success.
+    // A retry can therefore never clobber another photo or pile up copies.
+    if (photoIds[index]) {
+      trashFile_(pId); trashFile_(tId);
+      return { id: id, index: index, photoId: photoIds[index], thumbId: thumbIds[index] || '', duplicate: true };
+    }
     photoIds[index] = pId;
     thumbIds[index] = tId;
     sh.getRange(row, 5).setValue(JSON.stringify(photoIds));
@@ -987,6 +995,18 @@ function updateStatus(id, status, proofBase64, proofThumbBase64, pin) {
       trashFile_(proofId); trashFile_(proofThumbId);
       throw new Error('Job not found');
     }
+    // IDEMPOTENT: Done + proof arriving for a job that is ALREADY done with a
+    // proof is the retry of an upload that did land (a retake goes through
+    // updateProof instead). Keep the first proof and its original doneAt —
+    // the KPI must not move — and discard this copy.
+    if (status === 'done' && proofId) {
+      var cur = sh.getRange(row, 6, 1, 8).getValues()[0]; // status … proofThumbId
+      if (cur[0] === 'done' && cur[5]) {
+        trashFile_(proofId); trashFile_(proofThumbId);
+        return { id: id, status: 'done', doneAt: cur[4], proofPhotoId: cur[5],
+                 proofThumbId: cur[7] || '', pushed: null, pushedDefect: null, duplicate: true };
+      }
+    }
     sh.getRange(row, 6).setValue(status);
     if (status !== 'archived') {
       sh.getRange(row, 10).setValue(doneAt);
@@ -1081,6 +1101,13 @@ function sentBus(id, proofBase64, proofThumbBase64) {
       throw new Error('Job not found');
     }
     var vals = sh.getRange(row, 1, 1, 38).getValues()[0];
+    // IDEMPOTENT: already moved to Delivery/bus with its proof — this is the
+    // retry of a call whose answer got lost. Same result, no second copy.
+    if (vals[1] === 'delivery' && vals[2] === 'bus' && vals[5] === 'done' && vals[10]) {
+      trashFile_(proofId); trashFile_(proofThumbId);
+      return { id: id, tab: 'delivery', category: 'bus', status: 'done', doneAt: vals[9],
+               proofPhotoId: vals[10], proofThumbId: vals[12] || '', duplicate: true };
+    }
     if (vals[1] !== 'postage') {
       trashFile_(proofId); trashFile_(proofThumbId);
       throw new Error('Only a postage job can be marked Sent bus');
@@ -1237,6 +1264,10 @@ function reportStickerNoJob(payload) {
     dueAt: (payload && payload.dueAt) || '',
     jsCount: 0             // NO jobsheet — the card shows a big red ? until solved
   });
+  // A REPEAT of a report that already landed (addJob found the job by its
+  // clientId and it already carries a problem state): answer with the job as
+  // it is. Re-flagging would re-open a report the office may have solved.
+  if (job.problem) return job;
   var r = reportProblem(job.id, 'nojob');
   job.problem = r.problem;
   job.problemAt = r.problemAt;

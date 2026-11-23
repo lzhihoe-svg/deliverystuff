@@ -1502,7 +1502,7 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   await sleep(400);
 
   console.log('\n-- 🔁 stuck photo auto-retry (bad Wi-Fi never loses a photo) --');
-  await page.evaluate(() => { window.__mockfail = { addPhotoToJob: 3 }; }); // kill ALL quick retries
+  await page.evaluate(() => { window.__UP_RETRY_BASE = 300; window.__mockfail = { addPhotoToJob: 3 }; }); // three tries in a row fail
   await page.click('#nav-post');
   await sleep(150);
   await page.setInputFiles('#js-file', IMG);
@@ -1520,7 +1520,7 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
     'job posted despite the failed photo');
   check((await page.locator('#postage-list .card').filter({ hasText: 'Sticky-photo' }).count()) === 1,
     'job still on screen with its local preview');
-  await page.evaluate(() => retryStuckPhotos());
+  await page.evaluate(() => upKick_()); // "signal is back" — retry now
   await sleep(800);
   check(await page.evaluate(() => {
     const j = window.__mockdb.jobs.find(x => x.note === 'Sticky-photo');
@@ -1529,6 +1529,73 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   await page.evaluate(() => {
     window.__mockfail = null;
     window.__mockdb.jobs.find(x => x.note === 'Sticky-photo').status = 'archived';
+  });
+  await page.evaluate(() => refresh());
+  await sleep(400);
+
+  console.log('\n-- 🐕 an upload that NEVER answers is retried, and nothing stays stuck --');
+  await page.evaluate(() => {
+    window.__UP_TIMEOUT = 1000; // watchdog (2 min in real life)
+    window.__mocklat = Object.assign(window.__mocklat || {}, { addPhotoToJob: 10 * 60 * 1000 }); // the call hangs
+  });
+  await page.click('#nav-post');
+  await sleep(150);
+  await page.setInputFiles('#js-file', IMG);
+  await sleep(500);
+  await page.setInputFiles('#wb-file', IMG2);
+  await sleep(500);
+  await page.fill('#upload-customer', 'HG');
+  await openOpts();
+  await page.fill('#upload-note', 'Hang-photo');
+  await page.click('#btn-submit');
+  await sleep(700);
+  check(await page.evaluate(() => {
+    const j = window.__mockdb.jobs.find(x => x.note === 'Hang-photo');
+    return !!j && !j.photoIds[1];
+  }), 'photo 2 is hanging — no answer, no error');
+  await page.evaluate(() => { delete window.__mocklat.addPhotoToJob; }); // the network is fine again
+  await sleep(2600); // watchdog gives up on the silent call → retry → lands
+  check(await page.evaluate(() => {
+    const j = window.__mockdb.jobs.find(x => x.note === 'Hang-photo');
+    return !!j && !!j.photoIds[1];
+  }), 'the watchdog retried the silent call — photo 2 arrived by itself');
+  check(await page.evaluate(() => upCount_() === 0 && uploadsPending === 0 && !holdImages()),
+    'nothing left pending: the pill clears and photo loading is not frozen');
+  await page.evaluate(() => {
+    window.__UP_TIMEOUT = 0;
+    window.__mockdb.jobs.find(x => x.note === 'Hang-photo').status = 'archived';
+  });
+  await page.evaluate(() => refresh());
+  await sleep(400);
+
+  console.log('\n-- 📸 a PROOF photo is never thrown away on bad network --');
+  await page.evaluate(() => {
+    window.__mockapi.addJob({ tab: 'delivery', category: 'bus', note: 'Proof-keep', customer: 'PK', photos: ['pk1'], thumbs: ['pk1'] });
+    refresh();
+  });
+  await sleep(600);
+  await page.click('#nav-delivery');
+  await sleep(400);
+  await page.evaluate(() => { window.__mockfail = { updateStatus: 4 }; }); // one more failure than the old code survived
+  await clickSafe(page.locator('#delivery-list .card').filter({ hasText: 'Proof-keep' }).locator('.btn.green').first());
+  await page.setInputFiles('#proof-file', IMG);
+  await sleep(2200); // three failures in — the old code gave up here and put the job back in To Do
+  check((await page.locator('#delivery-list .card').filter({ hasText: 'Proof-keep' }).locator('.proof').count()) === 1,
+    'after 3 failed tries the job is STILL shown Done with its proof (not bounced back to To Do)');
+  await sleep(5000); // 4th failure, then it gets through
+  check(await page.evaluate(() => {
+    const j = window.__mockdb.jobs.find(x => x.note === 'Proof-keep');
+    return j.status === 'done' && !!j.proofPhotoId;
+  }), 'the proof reached the server on the 5th try — no retake needed');
+  check(await page.evaluate(() => {
+    const j = window.__mockdb.jobs.find(x => x.note === 'Proof-keep');
+    const first = j.doneAt;
+    const r = window.__mockapi.updateStatus(j.id, 'done', 'again', 'again', null);
+    return r.duplicate === true && r.doneAt === first && j.doneAt === first;
+  }), 'a repeated Done keeps the first proof and its original time (KPI cannot move)');
+  await page.evaluate(() => {
+    window.__mockfail = null;
+    window.__mockdb.jobs.find(x => x.note === 'Proof-keep').status = 'archived';
   });
   await page.evaluate(() => refresh());
   await sleep(400);
@@ -3212,6 +3279,95 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   check(!await dpage.locator('#viewer').isVisible(), 'Escape closes the viewer');
 
   await dctx.close();
+
+  // ============================================================ 📮 OUTBOX
+  // A clean browser profile of its own: these scenarios RELOAD the page (the
+  // app being closed / killed mid-upload), which also restarts the mock server.
+  console.log('\n===== 📮 OUTBOX: uploads survive closing the app =====');
+  const octx = await browser.newContext({ viewport: { width: 390, height: 740 }, hasTouch: true });
+  await octx.route('**aramega.com.my**', r => r.abort());
+  // every load in this profile: the first data answer takes 1.2s, so the test
+  // can put the "server's" jobs back before the app resumes its outbox
+  await octx.addInitScript(() => { window.__mocklat = { getAllData: 1200 }; window.__UP_RETRY_BASE = 300; });
+  const op = await octx.newPage();
+  op.on('pageerror', e => { fail++; failures.push('JS error (outbox): ' + e.message); console.log('  ❌ PAGE JS ERROR: ' + e.message); });
+  op.on('dialog', d => d.accept()); // the "uploads still running — leave?" prompt
+  const outboxKeys = () => op.evaluate(() => new Promise(res => {
+    const rq = indexedDB.open('kilangOutbox', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('calls', { keyPath: 'key' });
+    rq.onsuccess = () => { const g = rq.result.transaction('calls').objectStore('calls').getAll(); g.onsuccess = () => res(g.result.map(r => r.kind)); };
+    rq.onerror = () => res(['ERR']);
+  }));
+  const postDelivery = async (note, files) => {
+    await op.click('#nav-delivery'); await sleep(300);
+    await op.click('#nav-post'); await sleep(250);
+    await op.setInputFiles('#photos-file', files); await sleep(900);
+    await op.click('#upload-cats button[data-cat="bus"]');
+    await op.fill('#upload-customer', 'OB');
+    await op.click('#more-row'); await sleep(150);
+    await op.fill('#upload-note', note);
+    await op.click('#btn-submit');
+  };
+  await op.goto(URL); await sleep(300);
+  await op.evaluate(() => { localStorage.setItem('kilangRole', 'staff'); });
+  await op.reload(); await sleep(1800);
+
+  console.log('\n-- the app is closed before the job even reached the server --');
+  await op.evaluate(() => { window.__mockfail = { addJob: 999 }; }); // no signal at all
+  await postDelivery('Outbox-B', [IMG, IMG2]);
+  await sleep(1700);
+  check(await op.evaluate(() => !window.__mockdb.jobs.some(j => j.note === 'Outbox-B')),
+    'no signal: nothing has reached the server yet');
+  check((await outboxKeys()).sort().join(',') === 'job,photo',
+    'the whole post (job + its 2nd photo) is saved in the on-device outbox');
+  check((await op.locator('#upload-pill').textContent()).indexOf('retrying') >= 0,
+    'the pill says it is retrying — not a silent failure');
+  await op.reload();            // ← the tab is closed / the phone kills the app
+  await sleep(4500);            // reopened with signal: first data (1.2s) → resume → job → photo
+  check(await op.evaluate(() => {
+    const j = window.__mockdb.jobs.find(x => x.note === 'Outbox-B');
+    return !!(j && j.photoIds.length === 2 && j.photoIds[0] && j.photoIds[1] && j.customer === 'OB' && j.category === 'bus');
+  }), 'after reopening, the job AND both photos arrived by themselves — nothing re-uploaded by hand');
+  check((await outboxKeys()).length === 0, 'the outbox is empty once the server confirmed everything');
+  await op.click('#nav-delivery'); await sleep(500);
+  const obCard = op.locator('#delivery-list .card').filter({ hasText: 'Outbox-B' });
+  check((await obCard.count()) === 1 && (await obCard.locator('.lost-photo').count()) === 0,
+    'the card is on the board with no missing-photo tile');
+
+  console.log('\n-- the app is closed while photos 2 and 3 are still uploading --');
+  await op.evaluate(() => { window.__mockfail = { addPhotoToJob: 999 }; });
+  await postDelivery('Outbox-A', [IMG, IMG2, IMG3]);
+  await sleep(1500);
+  check(await op.evaluate(() => {
+    const j = window.__mockdb.jobs.find(x => x.note === 'Outbox-A');
+    return !!j && !j.photoIds[1] && !j.photoIds[2];
+  }), 'the job exists on the server but photos 2 and 3 have not landed');
+  check((await outboxKeys()).join(',') === 'photo,photo', 'both missing photos are waiting in the outbox');
+  check((await op.locator('#delivery-list .card').filter({ hasText: 'Outbox-A' }).locator('.chip.up').count()) === 1,
+    'the card stays "📤 Uploading…" — it never pretends to be finished');
+  const serverJobs = await op.evaluate(() => JSON.stringify(window.__mockdb.jobs));
+  await op.reload();            // ← app closed mid-upload
+  await op.evaluate(s => { JSON.parse(s).forEach(j => window.__mockdb.jobs.push(j)); }, serverJobs); // the server kept its jobs
+  await sleep(1700);            // first data is in, resume has just started
+  await op.click('#nav-delivery'); await sleep(150);
+  await sleep(2600);
+  check(await op.evaluate(() => {
+    const j = window.__mockdb.jobs.find(x => x.note === 'Outbox-A');
+    return !!(j && j.photoIds.length === 3 && j.photoIds[1] && j.photoIds[2]);
+  }), 'after reopening, photos 2 and 3 uploaded by themselves');
+  check((await outboxKeys()).length === 0, 'outbox empty again');
+  await sleep(1200);
+  check((await op.locator('#delivery-list .card').filter({ hasText: 'Outbox-A' }).locator('.lost-photo').count()) === 0,
+    'no "photo didn\'t upload" tile left on the card');
+
+  console.log('\n-- a late / repeated upload can never clobber another photo --');
+  check(await op.evaluate(() => {
+    const j = window.__mockdb.jobs.find(x => x.note === 'Outbox-A');
+    const before = j.photoIds[1];
+    const r = window.__mockapi.addPhotoToJob(j.id, 1, 'again', 'again');
+    return r.duplicate === true && r.photoId === before && j.photoIds[1] === before;
+  }), 'repeating an upload for a filled slot keeps the photo that is there');
+  await octx.close();
   await browser.close();
 
   console.log('\n================================');

@@ -104,6 +104,10 @@
       if (!j) throw new Error('Job not found');
       while (j.photoIds.length <= index) j.photoIds.push('');
       while (j.thumbIds.length <= index) j.thumbIds.push('');
+      // idempotent like the server: a filled slot is kept, the repeat reports success
+      if (j.photoIds[index]) {
+        return { id: id, index: index, photoId: j.photoIds[index], thumbId: j.thumbIds[index] || '', duplicate: true };
+      }
       j.photoIds[index] = 'ph-' + id + '-' + index;
       j.thumbIds[index] = thumb ? ('th-' + id + '-' + index) : '';
       // a late photo also reaches the job(s) this check already pushed
@@ -367,6 +371,7 @@
         jobName: String((payload && payload.jobName) || ''),
         customer: String((payload && payload.customer) || ''), clientId: payload && payload.clientId,
         photos: photos, thumbs: thumbs, dueAt: (payload && payload.dueAt) || '', jsCount: 0 });
+      if (job.problem) return job; // repeat of a report that already landed
       var r = api.reportProblem(job.id, 'nojob');
       job.problem = r.problem; job.problemAt = r.problemAt; job.probLog = r.probLog;
       return job;
@@ -511,6 +516,10 @@
       if (!proof) throw new Error('Proof photo required');
       var j = db.jobs.find(function (x) { return x.id === id; });
       if (!j) throw new Error('Job not found');
+      if (j.tab === 'delivery' && j.category === 'bus' && j.status === 'done' && j.proofPhotoId) {
+        return { id: id, tab: 'delivery', category: 'bus', status: 'done', doneAt: j.doneAt,
+                 proofPhotoId: j.proofPhotoId, proofThumbId: j.proofThumbId, duplicate: true };
+      }
       if (j.tab !== 'postage') throw new Error('Only a postage job can be marked Sent bus');
       j.tab = 'delivery'; j.category = 'bus'; j.status = 'done'; j.doneAt = Date.now();
       j.proofPhotoId = 'proof-' + id;
@@ -523,6 +532,10 @@
       if (status === 'done' && !proof) throw new Error('Proof photo required');
       var j = db.jobs.find(function (x) { return x.id === id; });
       if (!j) throw new Error('Job not found');
+      if (status === 'done' && j.status === 'done' && j.proofPhotoId) { // repeat of a Done that already landed
+        return { id: id, status: 'done', doneAt: j.doneAt, proofPhotoId: j.proofPhotoId,
+                 proofThumbId: j.proofThumbId || '', pushed: null, pushedDefect: null, duplicate: true };
+      }
       j.status = status;
       if (status !== 'archived') {
         j.doneAt = Date.now();
