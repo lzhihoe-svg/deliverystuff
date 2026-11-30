@@ -2765,6 +2765,82 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   await page.click('#btn-submit'); await sleep(900);
   check(await page.evaluate(() => window.__mockapi.getAllData().defectMonth.count) === dtBefore, 'back to 🎨 Designer → off the tally again');
   await page.evaluate(r => setRole(r, r === 'admin' ? '1234' : ''), dtRole); await sleep(250);
+
+  // ➕ ALSO SEND — a job already on Defect whose Postage / Delivery was forgotten
+  console.log('\n-- ➕ Defect job → also send to Postage / Delivery (no double posting) --');
+  await page.evaluate(() => {
+    setRole('staff', ''); // it is the same as posting a job: no PIN needed
+    window.__mockapi.addJob({ tab: 'defect', category: '', note: 'ALSO-post 5 pcs', jobName: 'ALSO JERSEY', customer: 'Zed',
+      photos: ['al1', 'al2', 'al3'], thumbs: ['al1', 'al2', 'al3'], jsCount: 1, defectType: 'production' });
+    window.__mockapi.addJob({ tab: 'defect', category: '', note: 'ALSO-deliv 2 pcs', customer: 'Yan',
+      photos: ['am1', 'am2'], thumbs: ['am1', 'am2'], jsCount: 1, defectType: 'designer' });
+    refresh();
+  });
+  await sleep(600);
+  const alsoCard = page.locator('#defect-list .card').filter({ hasText: 'ALSO-post 5 pcs' });
+  await alsoCard.locator('.more-btn').click(); await sleep(300);
+  check((await page.locator('#jobmenu-list .jm-also').count()) === 1, '⋯ on a Defect card offers "➕ Also send to Postage / Delivery"');
+  await page.click('#jobmenu-list .jm-also'); await sleep(300);
+  check(await page.locator('#also-overlay').isVisible() && !await page.locator('#jobmenu-overlay').isVisible(), 'it opens the "Also send to…" window');
+  check((await page.locator('#also-sub').textContent()).indexOf('Zed') >= 0 && (await page.locator('#also-sub').textContent()).indexOf('ALSO JERSEY') >= 0,
+    'the window names the job (customer + job name)');
+  check(!await page.locator('#also-deliv').isVisible() && !await page.locator('#also-post').isVisible(), 'nothing is pre-chosen');
+  await page.click('#also-send'); await sleep(250);
+  check(await page.locator('#also-overlay').isVisible() && (await page.locator('#toast').textContent()).indexOf('Delivery or') >= 0,
+    'Send is blocked until a board is chosen');
+  await page.click('#also-tabs button[data-also="delivery"]'); await sleep(150);
+  check(await page.locator('#also-deliv').isVisible() && !await page.locator('#also-post').isVisible(), '🚚 Delivery → asks the delivery method');
+  await page.click('#also-send'); await sleep(250);
+  check((await page.locator('#toast').textContent()).indexOf('delivery method') >= 0, 'Delivery is blocked without a method');
+  await page.click('#also-tabs button[data-also="postage"]'); await sleep(150);
+  check(await page.locator('#also-post').isVisible() && !await page.locator('#also-deliv').isVisible() &&
+    (await page.locator('#also-send').textContent()).indexOf('Postage') >= 0, '📦 Postage → offers the waybill photo; button says "Send to 📦 Postage"');
+  await page.setInputFiles('#also-file', [IMG2]); await sleep(900);
+  check((await page.locator('#also-thumbs .thumb').count()) === 1, 'the waybill picture shows in the window');
+  await page.click('#also-send'); await sleep(900);
+  check(!await page.locator('#also-overlay').isVisible() && (await page.locator('#toast').textContent()).indexOf('Also on') >= 0, 'sent — "✅ Also on 📦 Postage now"');
+  check(await page.evaluate(() => {
+    const d = window.__mockdb.jobs.find(x => x.note === 'ALSO-post 5 pcs' && x.tab === 'defect');
+    const p = window.__mockdb.jobs.find(x => x.note === 'ALSO-post 5 pcs' && x.tab === 'postage');
+    return !!(p && p.customer === 'Zed' && p.jobName === 'ALSO JERSEY' && p.jsCount === 1 && p.photoIds.length === 2 &&
+      p.photoIds[0] === d.photoIds[0] && d.alsoTab === 'postage' && d.alsoJobId === p.id && d.status === 'pending');
+  }), 'server: a Postage job with the SAME jobsheet + the waybill, same customer and job name; Defect job untouched');
+  check(await page.evaluate(() => window.__kilang.jobs.postage.some(x => x.note === 'ALSO-post 5 pcs')), 'the Postage board has it at once (no refresh needed)');
+  check((await alsoCard.count()) === 1 && (await alsoCard.locator('.meta').first().textContent()).indexOf('also on 📦 Postage') >= 0,
+    'the Defect card stays and says "➡️ also on 📦 Postage"');
+  await alsoCard.locator('.more-btn').click(); await sleep(300);
+  check((await page.locator('#jobmenu-list .jm-also').count()) === 0, 'it cannot be sent a second time');
+  await page.evaluate(() => closeJobMenu()); await sleep(150);
+  await page.click('#nav-postage'); await sleep(500);
+  const alsoParcel = page.locator('#postage-list .card').filter({ hasText: 'ALSO-post 5 pcs' });
+  check((await alsoParcel.count()) === 1, 'the parcel shows on the Postage page');
+  check((await alsoParcel.textContent()).indexOf('Edit → add it') < 0, 'with its waybill in place (no "Edit → add it")');
+  // 🚚 the Delivery way, with a Ready-by day
+  await page.click('#nav-defect'); await sleep(500);
+  await page.locator('#defect-list .card').filter({ hasText: 'ALSO-deliv 2 pcs' }).locator('.more-btn').click(); await sleep(300);
+  await page.click('#jobmenu-list .jm-also'); await sleep(300);
+  check((await page.locator('#also-tabs .deftype-btn.active').count()) === 0 && (await page.locator('#also-thumbs .thumb').count()) === 0,
+    'the window opens clean for the next job');
+  await page.click('#also-tabs button[data-also="delivery"]'); await sleep(150);
+  await page.click('#also-cats button[data-acat="bus"]'); await sleep(100);
+  await page.selectOption('#also-due-day', '28');
+  await page.click('#also-send'); await sleep(900);
+  check(await page.evaluate(() => {
+    const d = window.__mockdb.jobs.find(x => x.note === 'ALSO-deliv 2 pcs' && x.tab === 'defect');
+    const v = window.__mockdb.jobs.find(x => x.note === 'ALSO-deliv 2 pcs' && x.tab === 'delivery');
+    return !!(v && v.category === 'bus' && v.customer === 'Yan' && v.photoIds.length === 1 && v.photoIds[0] === d.photoIds[0] &&
+      new Date(Number(v.dueAt)).getDate() === 28 && d.alsoTab === 'delivery');
+  }), 'Delivery · 🚌 Bus job created with the jobsheet page only and the Ready-by day');
+  await page.click('#nav-delivery'); await sleep(500);
+  check((await page.locator('#delivery-list .card').filter({ hasText: 'ALSO-deliv 2 pcs' }).count()) === 1, 'it shows on the Delivery page');
+  // tidy up: later sections count the boards
+  await page.evaluate(r => {
+    for (let i = window.__mockdb.jobs.length - 1; i >= 0; i--) if (String(window.__mockdb.jobs[i].note).indexOf('ALSO-') === 0) window.__mockdb.jobs.splice(i, 1);
+    setRole(r, r === 'admin' ? '1234' : '');
+    refresh();
+  }, dtRole);
+  await sleep(600);
+  await page.click('#nav-defect'); await sleep(400);
   check((await defCard.locator('.photo-pair .lbl').nth(1).textContent()).indexOf('Defect') >= 0,
     'card shows Jobsheet | Defect side by side');
   check((await defCard.locator('.btn.green').count()) === 1, "defect needs a PROOF: 'Done! Take Proof Photo' button shown");

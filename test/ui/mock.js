@@ -189,6 +189,54 @@
       db.defectTarget = n;
       return { target: n };
     },
+    alsoSendDefect: function (id, p) {
+      p = p || {};
+      if (p.tab !== 'delivery' && p.tab !== 'postage') throw new Error('Choose Delivery or Postage');
+      var cat = '';
+      if (p.tab === 'delivery') {
+        cat = String(p.category || '');
+        if (cat !== 'lalamove' && cat !== 'bus' && cat !== 'pickup') throw new Error('Choose delivery method first');
+      }
+      var j = db.jobs.find(function (x) { return x.id === id; });
+      if (!j) throw new Error('Job not found');
+      if (j.tab !== 'defect') throw new Error('Only a Defect job can be sent on');
+      if (j.status === 'deleted') throw new Error('This job was deleted');
+      var sentId = j.alsoJobId || '';
+      if (!sentId && j.fromCheck) {
+        var chk = db.jobs.find(function (x) { return x.defectJobId === id && x.nextJobId; });
+        if (chk) sentId = chk.nextJobId;
+      }
+      var ex = sentId && db.jobs.find(function (x) { return x.id === sentId; });
+      if (ex && ex.status !== 'deleted') {
+        j.alsoTab = ex.tab; j.alsoJobId = ex.id;
+        return JSON.parse(JSON.stringify({ job: ex, defect: j, already: true }));
+      }
+      var wb = p.tab === 'postage' ? (p.photos || []).filter(Boolean) : [];
+      var jsN = Number(j.jsCount) || 0, jP = [], jT = [];
+      for (var i = 0; i < j.photoIds.length && (jsN === 0 || i < jsN); i++) {
+        if (!j.photoIds[i]) continue;
+        jP.push(j.photoIds[i]); jT.push(j.thumbIds[i] || '');
+      }
+      if (!jP.length && !wb.length) throw new Error('This job has no jobsheet photo to send');
+      if (jP.length + wb.length > 6) throw new Error('Max 6 photos per job');
+      uid++;
+      var u = uid;
+      var nj = {
+        id: p.clientId || ('j' + u), tab: p.tab, category: cat, note: j.note, jobName: j.jobName || '',
+        photoIds: jP.concat(wb.map(function (_, k) { return 'wb' + u + '-' + k; })),
+        thumbIds: jT.concat(wb.map(function (_, k) { return 'wbt' + u + '-' + k; })),
+        status: 'pending', createdAt: Date.now(), doneAt: '', proofPhotoId: '', proofThumbId: '',
+        dueAt: p.dueAt ? Number(p.dueAt) : '', pinnedAt: '', jsCount: p.tab === 'postage' ? jP.length : 0,
+        customer: j.customer, folderId: j.folderId, fromCheck: !!j.fromCheck,
+        nextTab: '', nextCategory: '', nextDueAt: '', nextJobId: '', alsoDefect: false, defectJobId: '', defectType: '',
+        problem: '', problemAt: '', printedAt: '', printPhotoId: '', printThumbId: '',
+        deliveredAt: '', deliveredPhotoId: '', deliveredThumbId: '', problemNote: '', deliveredVia: '', deliveredBy: '',
+        sentAt: '', probLog: [], alsoTab: '', alsoJobId: ''
+      };
+      db.jobs.push(nj);
+      j.alsoTab = p.tab; j.alsoJobId = nj.id;
+      return JSON.parse(JSON.stringify({ job: nj, defect: j, already: false }));
+    },
     editJob: function (id, ch, pin) {
       requireAdmin(pin);
       var j = db.jobs.find(function (x) { return x.id === id; });
@@ -580,7 +628,8 @@
           status: 'pending', createdAt: Date.now(), doneAt: '', proofPhotoId: '', proofThumbId: '',
           dueAt: '', pinnedAt: '', jsCount: dP.length, customer: j.customer, folderId: j.folderId, fromCheck: true,
           nextTab: '', nextCategory: '', nextDueAt: '', nextJobId: '', alsoDefect: false, defectJobId: '',
-          defectType: j.defectType || ''
+          defectType: j.defectType || '',
+          alsoTab: (j.nextTab && j.nextJobId) ? j.nextTab : '', alsoJobId: (j.nextTab && j.nextJobId) ? j.nextJobId : ''
         };
         db.jobs.push(dj);
         j.defectJobId = dj.id;
@@ -602,6 +651,9 @@
         db.jobs.push(pj);
         j.nextJobId = pj.id;
         pushed = JSON.parse(JSON.stringify(pj));
+        var sib = j.defectJobId && db.jobs.find(function (x) { return x.id === j.defectJobId; });
+        if (sib) { sib.alsoTab = j.nextTab; sib.alsoJobId = pj.id; }
+        if (pushedDefect) { pushedDefect.alsoTab = j.nextTab; pushedDefect.alsoJobId = pj.id; }
       }
       return { id: id, status: status, doneAt: j.doneAt, proofPhotoId: j.proofPhotoId || '', proofThumbId: j.proofThumbId || '', pushed: pushed, pushedDefect: pushedDefect };
     }

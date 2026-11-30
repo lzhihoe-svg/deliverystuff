@@ -60,7 +60,7 @@ function ensureSetup_() {
                     'nextTab', 'nextCategory', 'nextDueAt', 'nextJobId',
                     'problem', 'problemAt', 'printedAt', 'printPhotoId', 'printThumbId',
                     'deliveredAt', 'deliveredPhotoId', 'deliveredThumbId', 'problemNote', 'deliveredVia', 'deliveredBy', 'sentAt',
-                    'probLog', 'alsoDefect', 'defectJobId', 'jobName', 'defectType']);
+                    'probLog', 'alsoDefect', 'defectJobId', 'jobName', 'defectType', 'alsoSent']);
       sh.setFrozenRows(1);
       props.setProperty('SHEET_ID', ss.getId());
     }
@@ -73,7 +73,7 @@ function ensureSetup_() {
   }
 }
 
-var JOB_COLS = 39; // width of one job row (see the header in ensureSetup_)
+var JOB_COLS = 40; // width of one job row (see the header in ensureSetup_)
 
 /** Whose fault a defect is: 'designer' (artwork / office) or 'production'
     (the factory floor). '' = not labelled (jobs from before the labels). */
@@ -91,7 +91,7 @@ function getSheet_() {
   if (props.getProperty('JOB_COLS') !== String(JOB_COLS)) {
     var have = sh.getMaxColumns();
     if (have < JOB_COLS) sh.insertColumnsAfter(have, JOB_COLS - have);
-    sh.getRange(1, 36, 1, 4).setValues([['alsoDefect', 'defectJobId', 'jobName', 'defectType']]);
+    sh.getRange(1, 36, 1, 5).setValues([['alsoDefect', 'defectJobId', 'jobName', 'defectType', 'alsoSent']]);
     props.setProperty('JOB_COLS', String(JOB_COLS));
   }
   return sh;
@@ -319,7 +319,10 @@ function rowToJob_(r) {
     // job on ❤️ (a job can go to Defect AND Delivery/Postage)
     alsoDefect: !!r[35], defectJobId: r[36] || '',
     jobName: r[37] || '',  // short job title, e.g. "JERSEY PSV BATCH 09' 7 PCS"
-    defectType: defectType_(r[38]) // 'designer' | 'production' | '' (Defect jobs + checks that also go to Defect)
+    defectType: defectType_(r[38]), // 'designer' | 'production' | '' (Defect jobs + checks that also go to Defect)
+    // a Defect job that is ALSO on Postage / Delivery: 'postage:<job id>'
+    alsoTab: String(r[39] || '').split(':')[0] || '',
+    alsoJobId: String(r[39] || '').split(':')[1] || ''
   };
 }
 
@@ -1107,7 +1110,9 @@ function updateStatus(id, status, proofBase64, proofThumbBase64, pin) {
           '', '', '', '',
           '', '', '', '', '',
           '', '', '', '', '', '', '', '',
-          '', '', vals[37] || '', defectType_(vals[38])
+          '', '', vals[37] || '', defectType_(vals[38]),
+          // the parcel this check ALREADY pushed (re-swipe) — its sibling
+          (vals[18] && vals[21]) ? vals[18] + ':' + vals[21] : ''
         ];
         sh.appendRow(drow);
         sh.getRange(row, 37).setValue(did);
@@ -1132,6 +1137,14 @@ function updateStatus(id, status, proofBase64, proofThumbBase64, pin) {
         sh.appendRow(prow);
         sh.getRange(row, 22).setValue(pid);
         pushed = rowToJob_(prow);
+        // the Defect job of the same check learns where its parcel went, so
+        // its card says "also on Postage" and nobody sends it a second time
+        var sibling = pushedDefect ? pushedDefect.id : vals[36];
+        if (sibling) {
+          var srow = findRow_(sh, sibling);
+          if (srow > 0) sh.getRange(srow, 40).setValue(vals[18] + ':' + pid);
+          if (pushedDefect) { pushedDefect.alsoTab = vals[18]; pushedDefect.alsoJobId = pid; }
+        }
       }
     }
   } finally {
@@ -1139,6 +1152,114 @@ function updateStatus(id, status, proofBase64, proofThumbBase64, pin) {
   }
   return { id: id, status: status, doneAt: doneAt, proofPhotoId: proofId, proofThumbId: proofThumbId,
            pushed: pushed, pushedDefect: pushedDefect };
+}
+
+/**
+ * "➕ ALSO SEND TO POSTAGE / DELIVERY" — for a job that is ALREADY on the
+ * Defect board and whose Postage / Delivery destination was forgotten.
+ * Creates the Delivery / Postage job from the Defect job's own JOBSHEET
+ * pages, customer, job name and instruction — nothing is posted twice.
+ * The photos and the Drive folder are shared, like a ❤️ pipeline push.
+ *
+ * payload = { tab: 'delivery' | 'postage', category (delivery), dueAt,
+ *             photos / thumbs: waybill pictures (postage, optional),
+ *             clientId: id for the new job — makes a network retry safe }
+ * No PIN: it is the same as posting a job, which everyone may do.
+ * A job can be sent on ONCE; asking again answers with the job it made.
+ */
+function alsoSendDefect(id, payload) {
+  payload = payload || {};
+  var tab = payload.tab;
+  if (tab !== 'delivery' && tab !== 'postage') throw new Error('Choose Delivery or Postage');
+  var cat = '';
+  if (tab === 'delivery') {
+    cat = String(payload.category || '');
+    if (cat !== 'lalamove' && cat !== 'bus' && cat !== 'pickup') throw new Error('Choose delivery method first');
+  }
+  var dueAt = payload.dueAt ? Number(payload.dueAt) : '';
+  var wb = tab === 'postage' ? (payload.photos || []).filter(function (x) { return !!x; }) : [];
+  var wbThumbs = payload.thumbs || [];
+  if (wb.length > 5) throw new Error('Max 6 photos per job');
+
+  // Save the waybill BEFORE taking the lock (Drive is the slow part) —
+  // into the job's own folder, next to its jobsheet.
+  var lbl = jobLabel_(id);
+  if (lbl.tab !== 'defect') throw new Error(lbl.tab ? 'Only a Defect job can be sent on' : 'Job not found');
+  var wbIds = [], wbTIds = [];
+  if (wb.length) {
+    var folder = jobFolderOf_(lbl);
+    for (var i = 0; i < wb.length; i++) {
+      wbIds.push(savePhotoTo_(folder, wb[i], fileLabel_('Waybill ' + (i + 1), lbl.customer)));
+      wbTIds.push(wbThumbs[i] ? savePhotoTo_(folder, wbThumbs[i], fileLabel_('Waybill ' + (i + 1) + ' (thumb)', lbl.customer)) : '');
+    }
+  }
+  function discard() { for (var k = 0; k < wbIds.length; k++) { trashFile_(wbIds[k]); trashFile_(wbTIds[k]); } }
+
+  var out = null, err = '';
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var sh = getSheet_();
+    var row = findRow_(sh, id);
+    if (row < 0) err = 'Job not found';
+    var vals = row > 0 ? sh.getRange(row, 1, 1, JOB_COLS).getValues()[0] : null;
+    if (vals && vals[1] !== 'defect') err = 'Only a Defect job can be sent on';
+    if (vals && vals[5] === 'deleted') err = 'This job was deleted';
+    if (!err) {
+      // ALREADY sent on? Its own link first; an older job that came from a
+      // check carries no link, so look for the check that made it.
+      var sentId = String(vals[39] || '').split(':')[1] || '';
+      if (!sentId && vals[6] === 'check') {
+        var last = sh.getLastRow();
+        var all = last > 1 ? sh.getRange(2, 1, last - 1, JOB_COLS).getValues() : [];
+        for (var a = 0; a < all.length; a++) {
+          if (all[a][36] === id && all[a][21]) { sentId = all[a][21]; break; }
+        }
+      }
+      if (sentId) {
+        var erow = findRow_(sh, sentId);
+        var ex = erow > 0 ? sh.getRange(erow, 1, 1, JOB_COLS).getValues()[0] : null;
+        if (ex && ex[5] !== 'deleted') { // a deleted parcel does not block sending again
+          if (!vals[39]) { vals[39] = ex[1] + ':' + ex[0]; sh.getRange(row, 40).setValue(vals[39]); }
+          out = { job: rowToJob_(ex), defect: rowToJob_(vals), already: true };
+        }
+      }
+    }
+    if (!err && !out) {
+      var allP = JSON.parse(vals[4] || '[]'), allT = JSON.parse(vals[11] || '[]');
+      var jsN = Number(vals[15]) || 0;
+      var jP = [], jT = [];
+      for (var p = 0; p < allP.length && (jsN === 0 || p < jsN); p++) {
+        if (!allP[p]) continue; // a slot whose upload never arrived
+        jP.push(allP[p]); jT.push(allT[p] || '');
+      }
+      if (!jP.length && !wbIds.length) err = 'This job has no jobsheet photo to send';
+      else if (jP.length + wbIds.length > 6) err = 'Max 6 photos per job';
+      else {
+        var pid = payload.clientId ? String(payload.clientId).slice(0, 40) : Utilities.getUuid();
+        var prow = [
+          pid, tab, cat, vals[3],
+          JSON.stringify(jP.concat(wbIds)), 'pending',
+          vals[6] === 'check' ? 'check' : '', new Date().getTime(), '', '', '',
+          JSON.stringify(jT.concat(wbTIds)), '', dueAt, '', tab === 'postage' ? jP.length : 0,
+          vals[16] || 'Unassigned', vals[17] || '',
+          '', '', '', '',
+          '', '', '', '', '',
+          '', '', '', '', '', '', '', '',
+          '', '', vals[37] || '', '', ''
+        ];
+        sh.appendRow(prow);
+        vals[39] = tab + ':' + pid;
+        sh.getRange(row, 40).setValue(vals[39]);
+        out = { job: rowToJob_(prow), defect: rowToJob_(vals), already: false };
+      }
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  if (err || out.already) discard(); // this run's waybill copies are not needed
+  if (err) throw new Error(err);
+  return out;
 }
 
 /**

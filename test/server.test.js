@@ -1597,6 +1597,98 @@ console.log('\n== migration: an older 38-column sheet grows the defectType colum
   check(ctx.getAllData().defectMonth.count === 1, 'and is counted like before');
 }
 
+console.log('\n== ➕ a Defect job is ALSO sent to Postage / Delivery (forgotten destination) ==');
+{
+  const { ctx, sheetData, files } = makeEnv();
+  const live = () => Object.keys(files).filter(k => !files[k].trashed).length;
+  const DAY = 86400000;
+  // a defect posted straight to the Defect tab: 1 jobsheet + 2 defect photos
+  const d = ctx.addJob({ tab: 'defect', category: '', note: '7 pcs reprint', jobName: 'JERSEY PSV', customer: 'Aina',
+    photos: [B64, B64, B64], thumbs: [B64, B64, B64], jsCount: 1, defectType: 'production' });
+  throws(() => ctx.alsoSendDefect(d.id, {}), 'must choose Delivery or Postage');
+  throws(() => ctx.alsoSendDefect(d.id, { tab: 'want' }), 'cannot send to any other board');
+  throws(() => ctx.alsoSendDefect(d.id, { tab: 'delivery' }), 'Delivery needs its method');
+  throws(() => ctx.alsoSendDefect('nope', { tab: 'postage' }), 'unknown job refused');
+  const parcelX = ctx.addJob({ tab: 'postage', category: '', note: 'x', photos: [B64, B64], thumbs: [B64, B64], jsCount: 1 });
+  throws(() => ctx.alsoSendDefect(parcelX.id, { tab: 'delivery', category: 'bus' }), 'only a Defect job can be sent on');
+  check(ctx.getJobs('postage').length === 1 && ctx.getJobs('delivery').length === 0, 'refused attempts created nothing');
+
+  const before = live();
+  const due = Date.now() + DAY;
+  const r = ctx.alsoSendDefect(d.id, { tab: 'postage', dueAt: due, photos: [B64], thumbs: [B64], clientId: 'cKEY1' });
+  const pj = r.job;
+  check(r.already === false && pj.id === 'cKEY1' && pj.tab === 'postage' && pj.status === 'pending', 'Postage job created (with the id the phone chose)');
+  check(pj.customer === 'Aina' && pj.note === '7 pcs reprint' && pj.jobName === 'JERSEY PSV' && pj.dueAt === due,
+    'customer, instruction, job name and Ready-by are carried over');
+  const dj = ctx.getJobs('defect').find(j => j.id === d.id);
+  check(pj.photoIds.length === 2 && pj.jsCount === 1 && pj.photoIds[0] === dj.photoIds[0],
+    'it gets the JOBSHEET page + the new waybill — not the defect photos');
+  check(pj.photoIds.indexOf(dj.photoIds[1]) < 0 && pj.photoIds.indexOf(dj.photoIds[2]) < 0, 'defect photos stay on the Defect job only');
+  check(!!pj.thumbIds[0] && !!pj.thumbIds[1], 'thumbnails come along');
+  check(live() === before + 2, 'only the waybill (+ its thumb) was saved to Drive — the jobsheet is shared, not copied');
+  check(sheetData.find(x => x[0] === pj.id)[17] === sheetData.find(x => x[0] === d.id)[17], 'both jobs share one Drive folder');
+  check(dj.alsoTab === 'postage' && dj.alsoJobId === pj.id && r.defect.alsoJobId === pj.id, 'the Defect job remembers where it also went');
+  check(dj.status === 'pending' && ctx.getJobs('defect').length === 1, 'it STAYS on the Defect board');
+  check(pj.fromCheck === false && pj.defectType === '', 'a directly posted defect is not marked "passed check"; the parcel carries no defect label');
+  check(ctx.getAllData().defectMonth.count === 1, 'the month tally is untouched (still 1 production defect)');
+
+  // a retry of the same request, or a second attempt: never a second parcel
+  const again = ctx.alsoSendDefect(d.id, { tab: 'postage', photos: [B64], thumbs: [B64], clientId: 'cKEY1' });
+  check(again.already === true && again.job.id === pj.id && ctx.getJobs('postage').length === 2, 'a network retry finds the job it already made');
+  check(live() === before + 2, 'the retry left no extra file in Drive');
+  const other = ctx.alsoSendDefect(d.id, { tab: 'delivery', category: 'bus', clientId: 'cKEY2' });
+  check(other.already === true && other.job.id === pj.id && ctx.getJobs('delivery').length === 0, 'a job is sent on ONCE — a second destination is refused with the first');
+
+  // the parcel behaves like any other Postage job
+  ctx.updateStatus(pj.id, 'done', B64, B64, null);
+  check(ctx.getJobs('postage').find(j => j.id === pj.id).status === 'done' && ctx.getJobs('defect').find(j => j.id === d.id).status === 'pending',
+    'finishing the parcel does not touch the Defect job');
+  // …and an admin-deleted parcel can be sent again
+  ctx.deleteJob(pj.id, PIN);
+  const re = ctx.alsoSendDefect(d.id, { tab: 'delivery', category: 'lalamove', clientId: 'cKEY3' });
+  check(re.already === false && re.job.tab === 'delivery' && re.job.category === 'lalamove', 'after the parcel was deleted it can be sent again (Delivery · Lalamove)');
+  check(re.job.photoIds.length === 1 && re.job.jsCount === 0 && re.job.photoIds[0] === dj.photoIds[0], 'a Delivery job gets the jobsheet page only');
+  check(ctx.getJobs('defect').find(j => j.id === d.id).alsoTab === 'delivery', 'the Defect job now points at the Delivery job');
+
+  // a Defect job that came from Checking with ONLY "also Defect" ticked
+  const c1 = ctx.addJob({ tab: 'want', category: '', note: 'forgot postage', customer: 'SN', photos: [B64, B64], thumbs: [B64, B64], alsoDefect: true, defectType: 'designer' });
+  const g1 = ctx.updateStatus(c1.id, 'got', null, null, null);
+  check(g1.pushedDefect.alsoJobId === '' && g1.pushed === null, 'check → Defect only: nothing on Postage/Delivery yet');
+  const s1 = ctx.alsoSendDefect(g1.pushedDefect.id, { tab: 'postage', clientId: 'cKEY4' });
+  check(s1.already === false && s1.job.fromCheck === true, 'sent on → the parcel keeps "passed check"');
+  check(s1.job.photoIds.length === 2 && s1.job.jsCount === 2, 'no waybill given: both jobsheet pages, waybill side left to add later');
+
+  // a check that went to BOTH boards: its Defect job already knows its parcel
+  const c2 = ctx.addJob({ tab: 'want', category: '', note: 'both', customer: 'SN', photos: [B64, B64], thumbs: [B64, B64], jsCount: 1,
+    nextTab: 'postage', alsoDefect: true, defectType: 'production' });
+  const g2 = ctx.updateStatus(c2.id, 'got', null, null, null);
+  check(g2.pushedDefect.alsoTab === 'postage' && g2.pushedDefect.alsoJobId === g2.pushed.id, '❤️ to both boards: the Defect job is linked to its parcel');
+  check(ctx.getJobs('defect').find(j => j.id === g2.pushedDefect.id).alsoJobId === g2.pushed.id, '…and the link is in the sheet');
+  const nPost = ctx.getJobs('postage').length;
+  const s2 = ctx.alsoSendDefect(g2.pushedDefect.id, { tab: 'delivery', category: 'bus' });
+  check(s2.already === true && s2.job.id === g2.pushed.id && ctx.getJobs('postage').length === nPost && ctx.getJobs('delivery').length === 1,
+    'sending it again makes NO second parcel');
+  // the same job from BEFORE this update (no link stored) is still caught
+  sheetData.find(x => x[0] === g2.pushedDefect.id)[39] = '';
+  const s3 = ctx.alsoSendDefect(g2.pushedDefect.id, { tab: 'delivery', category: 'bus' });
+  check(s3.already === true && s3.job.id === g2.pushed.id, 'an older both-boards job is recognised through its check');
+  check(ctx.getJobs('defect').find(j => j.id === g2.pushedDefect.id).alsoJobId === g2.pushed.id, '…and gets its link written back');
+
+  // limits + deleted
+  const full = ctx.addJob({ tab: 'defect', category: '', note: 'six', photos: [B64, B64, B64, B64, B64], thumbs: [], jsCount: 5, defectType: 'designer' });
+  const liveB = live();
+  throws(() => ctx.alsoSendDefect(full.id, { tab: 'postage', photos: [B64, B64], thumbs: [B64, B64] }), '5 jobsheet pages + 2 waybills is over the 6-photo limit');
+  check(live() === liveB, 'the refused waybills were cleaned out of Drive');
+  ctx.deleteJob(full.id, PIN);
+  throws(() => ctx.alsoSendDefect(full.id, { tab: 'postage' }), 'a deleted Defect job cannot be sent on');
+
+  // rows written by the previous version (39 columns) still work
+  const oldD = ctx.addJob({ tab: 'defect', category: '', note: 'old row', photos: [B64, B64], thumbs: [B64, B64], jsCount: 1 });
+  sheetData.find(x => x[0] === oldD.id).length = 39;
+  check(ctx.getJobs('defect').find(j => j.id === oldD.id).alsoJobId === '', 'a 39-column row reads back with no link');
+  check(ctx.alsoSendDefect(oldD.id, { tab: 'delivery', category: 'pickup' }).job.category === 'pickup', '…and can be sent on');
+}
+
 console.log('\n================================');
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
