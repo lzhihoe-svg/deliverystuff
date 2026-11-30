@@ -764,16 +764,28 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   await page.click('#nav-want'); await sleep(300);
   await page.click('#nav-post'); await sleep(250);
   await page.click('#next-chips button[data-next="postage"]'); await sleep(200);
+  check(!await page.locator('#deftype-wrap').isVisible(), 'no Designer/Production question while the job is not a defect');
   await page.click('#also-defect-btn'); await sleep(200);
   check(await page.locator('#also-defect-btn').evaluate(b => b.classList.contains('active')), 'the "+ Also check for Defect" toggle lights up');
+  check(await page.locator('#deftype-wrap').isVisible() && (await page.locator('#deftype-row .deftype-btn').count()) === 2,
+    '🚨 ticking Defect asks "Whose defect?" — 🎨 Designer | 🏭 Production');
+  check((await page.locator('#deftype-row .deftype-btn.active').count()) === 0, 'neither is pre-selected (it must be a real choice)');
   check((await page.locator('#btn-submit').textContent()).indexOf('📦 Postage + 🚨 Defect') >= 0, 'Post button names BOTH destinations');
   await page.setInputFiles('#js-file', [IMG]); await sleep(600);
   await page.setInputFiles('#wb-file', [IMG2]); await sleep(600);
   await page.locator('#agent-chips .agent-chip', { hasText: 'SN' }).first().click();
   await openOpts();
   await page.fill('#upload-note', 'Both-boards 8 polo');
+  await page.click('#btn-submit'); await sleep(300);
+  check(await page.locator('#upload-overlay').isVisible() && (await page.locator('#toast').textContent()).indexOf('Designer or') >= 0,
+    'cannot post a defect without saying whose it is');
+  await page.click('#deftype-row .deftype-btn[data-dtype="production"]'); await sleep(150);
+  check(await page.locator('#deftype-row .deftype-btn[data-dtype="production"]').evaluate(b => b.classList.contains('active')) &&
+    (await page.locator('#deftype-row .deftype-btn.active').count()) === 1, '🏭 Production lights up (one choice at a time)');
   await page.click('#btn-submit'); await sleep(1100);
-  check((await page.locator('#topcard .foot .cap').textContent()).indexOf('→📦🚨 after ✅') >= 0, 'swipe deck shows →📦🚨');
+  check(await page.evaluate(() => window.__mockdb.jobs.find(x => x.note === 'Both-boards 8 polo' && x.tab === 'want').defectType === 'production'),
+    'the check is saved as a 🏭 Production defect');
+  check((await page.locator('#topcard .foot .cap').textContent()).indexOf('→📦🚨🏭 after ✅') >= 0, 'swipe deck shows →📦🚨🏭');
   await page.evaluate(() => { document.getElementById('scroller').scrollTop = 0; }); await sleep(200);
   pb = await page.locator('#topcard').boundingBox();
   await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 2);
@@ -786,10 +798,15 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
     const p = js.find(x => x.tab === 'postage'), d = js.find(x => x.tab === 'defect');
     return !!(p && d && p.photoIds.length === 2 && d.photoIds.length === 1 && d.jsCount === 1 && d.fromCheck);
   }), '❤️ created BOTH: the parcel (jobsheet + waybill) and the Defect check (jobsheet only)');
+  check(await page.evaluate(() => {
+    const js = window.__mockdb.jobs.filter(x => x.note === 'Both-boards 8 polo');
+    return js.find(x => x.tab === 'defect').defectType === 'production' && !js.find(x => x.tab === 'postage').defectType;
+  }), 'the Defect job inherits 🏭 Production (the parcel carries no label)');
   check((await page.locator('#toast').textContent()).indexOf('Postage + Defect') >= 0, 'toast says sent to Postage + Defect');
   await page.click('#nav-defect'); await sleep(600);
   const dCard = page.locator('#defect-list .card').filter({ hasText: 'Both-boards' }).first();
   check((await dCard.count()) === 1, 'the job shows on the Defect board');
+  check((await dCard.locator('.chip.dt-production').count()) === 1, 'its card wears the 🏭 Production chip');
   check((await dCard.locator('.lost-photo.waiting').textContent()).indexOf('Check it') >= 0, 'its Defect side reads "Check it — proof when done"');
   await page.click('#nav-postage'); await sleep(500);
   check((await page.locator('#postage-list .card').filter({ hasText: 'Both-boards' }).count()) === 1, 'and on the Postage board too');
@@ -2229,7 +2246,8 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
     const n = new Date();
     const from = new Date(n.getFullYear(), n.getMonth(), 1).getTime();
     const to = new Date(n.getFullYear(), n.getMonth() + 1, 1).getTime();
-    return window.__mockdb.jobs.filter(j => j.tab === 'defect' && j.status !== 'deleted' && !j.fromCheck &&
+    return window.__mockdb.jobs.filter(j => j.tab === 'defect' && j.status !== 'deleted' &&
+      j.defectType !== 'designer' && (j.defectType || !j.fromCheck) &&
       j.createdAt >= from && j.createdAt < to).length;
   });
   const banner = () => page.evaluate(() => {
@@ -2250,7 +2268,8 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   const tally0 = await tallyOf();
   let bn = await banner();
   check(tally0 >= 1 && bn && bn.n === String(tally0), 'Defect column shows this month\'s count (' + tally0 + ')');
-  check(bn.l.indexOf('Defects') >= 0 && bn.l.indexOf(String(new Date().getFullYear())) >= 0, 'labelled with the month + year');
+  check(bn.l.indexOf('Production defects') >= 0 && bn.l.indexOf(String(new Date().getFullYear())) >= 0,
+    'labelled "Production defects" + the month + year');
   check(bn.fits, 'the tally fits inside the Defect column');
   check(bn.cls.indexOf('tap') < 0 && bn.t === '', 'staff: no limit yet → just the number, not tappable');
   await page.evaluate(() => openDefectTarget()); await sleep(200);
@@ -2281,16 +2300,26 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
 
   // one more defect gets posted → the count moves, and the limit is hit
   await page.evaluate(() => {
-    window.__mockapi.addJob({ tab: 'defect', category: '', note: 'TALLY-extra', customer: 'ZZ', photos: ['tx1'], thumbs: ['tx1'], jsCount: 1 });
+    window.__mockapi.addJob({ tab: 'defect', category: '', note: 'TALLY-designer', customer: 'ZZ', photos: ['tz1'], thumbs: ['tz1'], jsCount: 1, defectType: 'designer' });
+    refresh();
+  });
+  await sleep(500);
+  check((await banner()).n === String(tally0), 'a new 🎨 Designer defect does NOT move the number');
+  check((await page.locator('#pv-defect .pv-card2').filter({ hasText: 'TALLY-designer' }).locator('.chip.dt-designer').count()) === 1,
+    'its TV card says 🎨 Designer');
+  await page.evaluate(() => {
+    window.__mockapi.addJob({ tab: 'defect', category: '', note: 'TALLY-extra', customer: 'ZZ', photos: ['tx1'], thumbs: ['tx1'], jsCount: 1, defectType: 'production' });
     refresh();
   });
   await sleep(500);
   bn = await banner();
-  check(bn.n === String(tally0 + 1), 'a newly posted defect raises the count');
+  check(bn.n === String(tally0 + 1), 'a new 🏭 Production defect raises it');
   check(bn.cls.indexOf('over') >= 0 && bn.t.indexOf('no reward') >= 0, 'limit reached → red, "no reward"');
   await page.evaluate(() => { // take the extra one out again: later sections count the board
-    const i = window.__mockdb.jobs.findIndex(j => j.note === 'TALLY-extra');
-    if (i >= 0) window.__mockdb.jobs.splice(i, 1);
+    ['TALLY-extra', 'TALLY-designer'].forEach(n => {
+      const i = window.__mockdb.jobs.findIndex(j => j.note === n);
+      if (i >= 0) window.__mockdb.jobs.splice(i, 1);
+    });
     refresh();
   });
   await sleep(500);
@@ -2687,8 +2716,16 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
     "second group is called 'Defect photos' (not Waybill)");
   check((await page.locator('#btn-submit').textContent()).indexOf('DONE') >= 0, "submit button says '✅ DONE'");
   check(!await page.locator('#due-wrap').isVisible(), 'no Ready-by field for defect records');
+  check(await page.locator('#deftype-wrap').isVisible(), 'Record Defect asks 🎨 Designer | 🏭 Production');
   await page.setInputFiles('#js-file', IMG);
   await sleep(500);
+  await page.click('#btn-submit');
+  await sleep(300);
+  check((await page.locator('#toast').textContent()).indexOf('Designer or') >= 0, 'blocked until the defect is labelled');
+  await page.click('#deftype-row .deftype-btn[data-dtype="production"]'); await sleep(100);
+  await page.click('#deftype-row .deftype-btn[data-dtype="designer"]'); await sleep(100);
+  check(await page.evaluate(() => Array.from(document.querySelectorAll('#deftype-row .deftype-btn.active')).map(b => b.getAttribute('data-dtype')).join()) === 'designer',
+    'changing your mind switches the choice (🎨 Designer now)');
   await page.click('#btn-submit');
   await sleep(300);
   check((await page.locator('#toast').textContent()).indexOf('Defect photo') >= 0, 'blocked without a defect photo');
@@ -2703,8 +2740,31 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
     const j = window.__mockdb.jobs.find(x => x.note === 'Torn sleeve x3');
     return !!(j && j.tab === 'defect' && j.status === 'pending' && j.jsCount === 1 && j.photoIds.length === 3);
   }), 'saved with 1 jobsheet + 2 defect photos, waiting in To Do');
+  check(await page.evaluate(() => window.__mockdb.jobs.find(x => x.note === 'Torn sleeve x3').defectType === 'designer'),
+    'saved as a 🎨 Designer defect');
   const defCard = page.locator('#defect-list .card').filter({ hasText: 'Torn sleeve x3' });
   check((await defCard.count()) === 1, 'card shows on the Defect page');
+  check((await defCard.locator('.chip.dt-designer').count()) === 1, 'card wears the 🎨 Designer chip');
+  check(await page.evaluate(() => window.__mockapi.getAllData().defectMonth.count ===
+    window.__mockdb.jobs.filter(j => j.tab === 'defect' && j.status !== 'deleted' && j.defectType !== 'designer' && (j.defectType || !j.fromCheck)).length),
+    'a 🎨 Designer defect is NOT in the month tally');
+  // ✏️ the admin can correct the label afterwards
+  const dtRole = await page.evaluate(() => window.__kilang.role);
+  await page.evaluate(() => setRole('admin', '1234')); await sleep(250);
+  const dtBefore = await page.evaluate(() => window.__mockapi.getAllData().defectMonth.count);
+  await page.evaluate(() => openUpload(window.__mockdb.jobs.find(x => x.note === 'Torn sleeve x3').id)); await sleep(350);
+  check(await page.locator('#deftype-row .deftype-btn[data-dtype="designer"]').evaluate(b => b.classList.contains('active')),
+    'Edit opens with the saved label lit');
+  await page.click('#deftype-row .deftype-btn[data-dtype="production"]'); await sleep(100);
+  await page.click('#btn-submit'); await sleep(900);
+  check(await page.evaluate(() => window.__mockdb.jobs.find(x => x.note === 'Torn sleeve x3').defectType === 'production') &&
+    (await defCard.locator('.chip.dt-production').count()) === 1, 'Edit → 🏭 Production: saved, chip changes');
+  check(await page.evaluate(() => window.__mockapi.getAllData().defectMonth.count) === dtBefore + 1, 're-labelled to Production → now it counts');
+  await page.evaluate(() => openUpload(window.__mockdb.jobs.find(x => x.note === 'Torn sleeve x3').id)); await sleep(350);
+  await page.click('#deftype-row .deftype-btn[data-dtype="designer"]'); await sleep(100);
+  await page.click('#btn-submit'); await sleep(900);
+  check(await page.evaluate(() => window.__mockapi.getAllData().defectMonth.count) === dtBefore, 'back to 🎨 Designer → off the tally again');
+  await page.evaluate(r => setRole(r, r === 'admin' ? '1234' : ''), dtRole); await sleep(250);
   check((await defCard.locator('.photo-pair .lbl').nth(1).textContent()).indexOf('Defect') >= 0,
     'card shows Jobsheet | Defect side by side');
   check((await defCard.locator('.btn.green').count()) === 1, "defect needs a PROOF: 'Done! Take Proof Photo' button shown");

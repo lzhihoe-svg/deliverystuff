@@ -1538,6 +1538,65 @@ console.log('\n== 🎯 defects this month (team reward tally) ==');
   check(ctx.getAllData().defectMonth.target === 0, '0 removes the limit');
 }
 
+console.log('\n== 🎨 Designer / 🏭 Production defects (only Production counts) ==');
+{
+  const { ctx, sheetData } = makeEnv();
+  const count = () => ctx.getAllData().defectMonth.count;
+  const des = ctx.addJob({ tab: 'defect', category: '', note: 'wrong artwork', customer: 'A', photos: [B64, B64], thumbs: [B64, B64], jsCount: 1, defectType: 'designer' });
+  check(des.defectType === 'designer', 'a Defect post can be labelled 🎨 Designer');
+  check(count() === 0, 'a Designer defect is NOT in the month tally');
+  const pro = ctx.addJob({ tab: 'defect', category: '', note: 'torn sleeve', customer: 'B', photos: [B64, B64], thumbs: [B64, B64], jsCount: 1, defectType: 'production' });
+  check(pro.defectType === 'production' && count() === 1, 'a 🏭 Production defect counts');
+  check(ctx.getJobs('defect').find(j => j.id === des.id).defectType === 'designer' &&
+        ctx.getJobs('defect').find(j => j.id === pro.id).defectType === 'production', 'the label is stored in the sheet and read back');
+  check(sheetData.find(r => r[0] === pro.id)[38] === 'production', 'it lives in column 39 (defectType)');
+  const junk = ctx.addJob({ tab: 'defect', category: '', note: 'junk label', photos: [B64], thumbs: [B64], defectType: '<b>x</b>' });
+  check(junk.defectType === '', 'a made-up label is dropped');
+  check(count() === 2, 'an UNLABELLED defect (old app / old jobs) still counts, as before');
+  const parcel = ctx.addJob({ tab: 'postage', category: '', note: 'p', photos: [B64, B64], thumbs: [B64, B64], jsCount: 1, defectType: 'production' });
+  check(parcel.defectType === '' && count() === 2, 'the label means nothing on other tabs');
+  const plainCheck = ctx.addJob({ tab: 'want', category: '', note: 'plain', photos: [B64], thumbs: [B64], defectType: 'production' });
+  check(plainCheck.defectType === '', 'nor on a check that does not go to Defect');
+
+  // Checking → also Defect: the label rides along on ❤️
+  const qcP = ctx.addJob({ tab: 'want', category: '', note: 'qc prod', customer: 'SN', photos: [B64], thumbs: [B64], alsoDefect: true, defectType: 'production' });
+  check(qcP.defectType === 'production', 'a check that also goes to Defect keeps its label');
+  check(count() === 2, 'nothing counts until the Defect job actually exists');
+  const rP = ctx.updateStatus(qcP.id, 'got', null, null, null);
+  check(rP.pushedDefect.defectType === 'production', '❤️ → the pushed Defect job is 🏭 Production');
+  check(count() === 3, '…and it counts');
+  const qcD = ctx.addJob({ tab: 'want', category: '', note: 'qc des', customer: 'SN', photos: [B64, B64], thumbs: [B64, B64], jsCount: 1,
+    nextTab: 'postage', alsoDefect: true, defectType: 'designer' });
+  const rD = ctx.updateStatus(qcD.id, 'got', null, null, null);
+  check(rD.pushedDefect.defectType === 'designer' && rD.pushed.defectType === '', '🎨 Designer rides along too (the parcel carries no label)');
+  check(count() === 3, 'a pushed Designer defect does not count');
+
+  // ✏️ the admin corrects a label
+  const pid = id => ctx.getJobs('defect').concat(ctx.getJobs('want')).find(j => j.id === id).photoIds.map(x => ({ id: x }));
+  const e1 = ctx.editJob(des.id, { note: 'wrong artwork', category: '', photos: pid(des.id), jsCount: 1, defectType: 'production' }, PIN);
+  check(e1.defectType === 'production' && count() === 4, 'Edit Designer → Production: now it counts');
+  const e2 = ctx.editJob(des.id, { note: 'wrong artwork', category: '', photos: pid(des.id), jsCount: 1, defectType: 'designer' }, PIN);
+  check(e2.defectType === 'designer' && count() === 3, 'Edit back → Designer: off the tally');
+  const e3 = ctx.editJob(des.id, { note: 'note only', category: '', photos: pid(des.id), jsCount: 1 }, PIN);
+  check(e3.defectType === 'designer', 'an edit that does not mention the label keeps it');
+  // re-labelling the CHECK after it pushed re-labels the Defect job it made
+  ctx.editJob(qcD.id, { note: 'qc des', category: '', photos: pid(qcD.id), jsCount: 1, defectType: 'production' }, PIN);
+  check(ctx.getJobs('defect').find(j => j.id === rD.pushedDefect.id).defectType === 'production' && count() === 4,
+    'editing the check re-labels the Defect job it already pushed');
+  const e5 = ctx.editJob(parcel.id, { note: 'p', category: '', photos: ctx.getJobs('postage').find(j => j.id === parcel.id).photoIds.map(x => ({ id: x })), jsCount: 1, defectType: 'production' }, PIN);
+  check(e5.defectType === '', 'Edit cannot label a job that is not a defect');
+}
+
+console.log('\n== migration: an older 38-column sheet grows the defectType column ==');
+{
+  const { ctx, sheetData } = makeEnv();
+  const old = ctx.addJob({ tab: 'defect', category: '', note: 'old row', photos: [B64], thumbs: [B64] });
+  sheetData.find(r => r[0] === old.id).length = 38; // a row written by the previous version
+  const j = ctx.getJobs('defect').find(x => x.id === old.id);
+  check(j && j.defectType === '', 'a 38-column row reads back fine, unlabelled');
+  check(ctx.getAllData().defectMonth.count === 1, 'and is counted like before');
+}
+
 console.log('\n================================');
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

@@ -60,7 +60,7 @@ function ensureSetup_() {
                     'nextTab', 'nextCategory', 'nextDueAt', 'nextJobId',
                     'problem', 'problemAt', 'printedAt', 'printPhotoId', 'printThumbId',
                     'deliveredAt', 'deliveredPhotoId', 'deliveredThumbId', 'problemNote', 'deliveredVia', 'deliveredBy', 'sentAt',
-                    'probLog', 'alsoDefect', 'defectJobId', 'jobName']);
+                    'probLog', 'alsoDefect', 'defectJobId', 'jobName', 'defectType']);
       sh.setFrozenRows(1);
       props.setProperty('SHEET_ID', ss.getId());
     }
@@ -73,7 +73,13 @@ function ensureSetup_() {
   }
 }
 
-var JOB_COLS = 38; // width of one job row (see the header in ensureSetup_)
+var JOB_COLS = 39; // width of one job row (see the header in ensureSetup_)
+
+/** Whose fault a defect is: 'designer' (artwork / office) or 'production'
+    (the factory floor). '' = not labelled (jobs from before the labels). */
+function defectType_(v) {
+  return v === 'designer' || v === 'production' ? v : '';
+}
 
 function getSheet_() {
   ensureSetup_();
@@ -85,7 +91,7 @@ function getSheet_() {
   if (props.getProperty('JOB_COLS') !== String(JOB_COLS)) {
     var have = sh.getMaxColumns();
     if (have < JOB_COLS) sh.insertColumnsAfter(have, JOB_COLS - have);
-    sh.getRange(1, 36, 1, 3).setValues([['alsoDefect', 'defectJobId', 'jobName']]);
+    sh.getRange(1, 36, 1, 4).setValues([['alsoDefect', 'defectJobId', 'jobName', 'defectType']]);
     props.setProperty('JOB_COLS', String(JOB_COLS));
   }
   return sh;
@@ -312,7 +318,8 @@ function rowToJob_(r) {
     // check-first pipeline, second destination: ALSO push a Defect-check
     // job on ❤️ (a job can go to Defect AND Delivery/Postage)
     alsoDefect: !!r[35], defectJobId: r[36] || '',
-    jobName: r[37] || ''   // short job title, e.g. "JERSEY PSV BATCH 09' 7 PCS"
+    jobName: r[37] || '',  // short job title, e.g. "JERSEY PSV BATCH 09' 7 PCS"
+    defectType: defectType_(r[38]) // 'designer' | 'production' | '' (Defect jobs + checks that also go to Defect)
   };
 }
 
@@ -374,6 +381,9 @@ function addJob(payload) {
   var nextDueAt = nextTab && payload.nextDueAt ? Number(payload.nextDueAt) : '';
   // second destination: this jobsheet must ALSO be checked for defects
   var alsoDefect = payload.tab === 'want' && !!payload.alsoDefect;
+  // whose defect it is — only meaningful on a Defect job, or on a check
+  // that will become one
+  var defectType = (payload.tab === 'defect' || alsoDefect) ? defectType_(payload.defectType) : '';
 
   var existing = null;
   var lock = LockService.getScriptLock();
@@ -382,7 +392,7 @@ function addJob(payload) {
     var sh = getSheet_();
     if (payload.clientId) {
       var row = findRow_(sh, id);
-      if (row > 0) existing = sh.getRange(row, 1, 1, 38).getValues()[0];
+      if (row > 0) existing = sh.getRange(row, 1, 1, JOB_COLS).getValues()[0];
     }
     if (!existing) {
       sh.appendRow([
@@ -394,7 +404,7 @@ function addJob(payload) {
         nextTab, nextCategory, nextDueAt, '',
         '', '', '', '', '',
         '', '', '', '', '', '', '', '',
-        alsoDefect ? 1 : '', '', jobName
+        alsoDefect ? 1 : '', '', jobName, defectType
       ]);
     }
   } finally {
@@ -412,7 +422,7 @@ function addJob(payload) {
     thumbIds: thumbIds, proofThumbId: '', dueAt: dueAt, pinnedAt: '',
     jsCount: jsCount, customer: customer,
     nextTab: nextTab, nextCategory: nextCategory, nextDueAt: nextDueAt, nextJobId: '',
-    alsoDefect: alsoDefect, defectJobId: '', jobName: jobName
+    alsoDefect: alsoDefect, defectJobId: '', jobName: jobName, defectType: defectType
   };
 }
 
@@ -593,7 +603,7 @@ function editJob(id, changes, pin) {
       for (var k = 0; k < newIds.length; k++) { trashFile_(newIds[k]); trashFile_(newThumbIds[k]); }
       throw new Error('Job not found');
     }
-    var vals = sh.getRange(row, 1, 1, 38).getValues()[0];
+    var vals = sh.getRange(row, 1, 1, JOB_COLS).getValues()[0];
     var oldIds = JSON.parse(vals[4] || '[]');
     var oldThumbs = JSON.parse(vals[11] || '[]');
 
@@ -639,6 +649,18 @@ function editJob(id, changes, pin) {
     var editJobName = changes.jobName !== undefined
       ? String(changes.jobName || '').trim().slice(0, 80) : (vals[37] || '');
     sh.getRange(row, 38).setValue(editJobName);
+    // 🎨 / 🏭 label: only on a Defect job or a check that also goes to Defect.
+    // A check that ALREADY pushed its Defect job re-labels that job too, so
+    // the month tally follows the correction.
+    if (changes.defectType !== undefined && (vals[1] === 'defect' || vals[35])) {
+      var editType = defectType_(changes.defectType);
+      sh.getRange(row, 39).setValue(editType);
+      vals[38] = editType;
+      if (vals[1] === 'want' && vals[36]) {
+        var drow3 = findRow_(sh, vals[36]);
+        if (drow3 > 0) sh.getRange(drow3, 39).setValue(editType);
+      }
+    }
 
     vals[2] = changes.category || '';
     vals[3] = changes.note || '';
@@ -710,7 +732,7 @@ function getDeletedJobs(pin) {
   var sh = getSheet_();
   var last = sh.getLastRow();
   if (last < 2) return { results: [] };
-  var rows = sh.getRange(2, 1, last - 1, 38).getValues();
+  var rows = sh.getRange(2, 1, last - 1, JOB_COLS).getValues();
   var out = [];
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i];
@@ -815,7 +837,7 @@ function resetDone(pin) {
     var last = sh.getLastRow();
     if (last < 2) return { ok: true, archived: 0, carried: 0 };
     // full row: we need deliveredAt (col 28) and sentAt (col 34), not just status
-    var vals = sh.getRange(2, 1, last - 1, 38).getValues();
+    var vals = sh.getRange(2, 1, last - 1, JOB_COLS).getValues();
     var out = [], snap = {}, archived = 0, carried = 0;
     for (var i = 0; i < vals.length; i++) {
       var tab = vals[i][1], status = vals[i][5];
@@ -913,7 +935,7 @@ function getJobs(tab) {
   var sh = getSheet_();
   var last = sh.getLastRow();
   if (last < 2) return [];
-  var rows = sh.getRange(2, 1, last - 1, 38).getValues();
+  var rows = sh.getRange(2, 1, last - 1, JOB_COLS).getValues();
   var out = [];
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i];
@@ -947,15 +969,17 @@ function invLastAt_() {
 }
 
 /**
- * 🎯 Monthly defect tally — the number the team's reward rides on.
- * Counts every defect RECORDED this calendar month (by the date it was
- * posted), INCLUDING ones already fixed and cleared off the board by
- * CLEAR DONE / RESET / Hide — the tally must never shrink because the
- * board was tidied.
+ * 🎯 Monthly PRODUCTION-defect tally — the number the team's reward rides on.
+ * Counts every 🏭 Production defect RECORDED this calendar month (by the
+ * date it was posted), INCLUDING ones already fixed and cleared off the
+ * board by CLEAR DONE / RESET / Hide — the tally must never shrink because
+ * the board was tidied.
  * NOT counted:
+ *  - 🎨 Designer defects (the office's mistake, not the factory floor's)
  *  - defects an admin deleted (posted by mistake; Restore brings them back)
- *  - the "also check for Defect" jobs a ❤️ swipe creates — those are
- *    inspection requests, not defects that were found
+ * Jobs from BEFORE the labels existed have no type: a defect posted
+ * straight to the Defect tab still counts (as it did), an "also check for
+ * Defect" job pushed by a ❤️ swipe still does not.
  */
 function defectMonth_(rows) {
   var now = new Date();
@@ -964,7 +988,10 @@ function defectMonth_(rows) {
   var n = 0;
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i];
-    if (r[1] !== 'defect' || r[5] === 'deleted' || r[6] === 'check') continue;
+    if (r[1] !== 'defect' || r[5] === 'deleted') continue;
+    var ty = defectType_(r[38]);
+    if (ty === 'designer') continue;            // the office's defect, not the floor's
+    if (!ty && r[6] === 'check') continue;      // unlabelled inspection job from before the labels
     var at = Number(r[7] || 0);
     if (at >= from && at < to) n++;
   }
@@ -992,7 +1019,7 @@ function getAllData() {
   var jobs = { want: [], delivery: [], postage: [], defect: [] };
   var counts = { want: 0, delivery: 0, postage: 0, defect: 0 };
   if (last < 2) return { jobs: jobs, counts: counts, invLastAt: invLastAt_(), defectMonth: defectMonth_([]) };
-  var rows = sh.getRange(2, 1, last - 1, 38).getValues();
+  var rows = sh.getRange(2, 1, last - 1, JOB_COLS).getValues();
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i];
     if (!jobs.hasOwnProperty(r[1]) || r[5] === 'archived' || r[5] === 'deleted') continue;
@@ -1060,7 +1087,7 @@ function updateStatus(id, status, proofBase64, proofThumbBase64, pin) {
     // nextJobId guards against double-push (re-swipes after Push Up).
     var pushed = null, pushedDefect = null;
     if (status === 'got') {
-      var vals = sh.getRange(row, 1, 1, 38).getValues()[0];
+      var vals = sh.getRange(row, 1, 1, JOB_COLS).getValues()[0];
       // SECOND destination: a Defect-check job. It gets the JOBSHEET photos
       // only (the waybill belongs to the parcel); its Defect side starts
       // empty until the factory snaps what it found. defectJobId guards
@@ -1080,7 +1107,7 @@ function updateStatus(id, status, proofBase64, proofThumbBase64, pin) {
           '', '', '', '',
           '', '', '', '', '',
           '', '', '', '', '', '', '', '',
-          '', '', vals[37] || ''
+          '', '', vals[37] || '', defectType_(vals[38])
         ];
         sh.appendRow(drow);
         sh.getRange(row, 37).setValue(did);
@@ -1141,7 +1168,7 @@ function sentBus(id, proofBase64, proofThumbBase64) {
       trashFile_(proofId); trashFile_(proofThumbId);
       throw new Error('Job not found');
     }
-    var vals = sh.getRange(row, 1, 1, 38).getValues()[0];
+    var vals = sh.getRange(row, 1, 1, JOB_COLS).getValues()[0];
     // IDEMPOTENT: already moved to Delivery/bus with its proof — this is the
     // retry of a call whose answer got lost. Same result, no second copy.
     if (vals[1] === 'delivery' && vals[2] === 'bus' && vals[5] === 'done' && vals[10]) {
@@ -1202,7 +1229,7 @@ function reportProblem(id, kind, text) {
     var sh = getSheet_();
     var row = findRow_(sh, id);
     if (row < 0) throw new Error('Job not found');
-    var vals = sh.getRange(row, 1, 1, 38).getValues()[0];
+    var vals = sh.getRange(row, 1, 1, JOB_COLS).getValues()[0];
     if (mark !== 'custom' &&
         vals[1] !== 'delivery' && vals[1] !== 'postage' && vals[1] !== 'defect') {
       throw new Error('Only Delivery/Postage/Defect jobs can be reported');
@@ -1238,7 +1265,7 @@ function editProblemReport(id, text) {
     var sh = getSheet_();
     var row = findRow_(sh, id);
     if (row < 0) throw new Error('Job not found');
-    var vals = sh.getRange(row, 1, 1, 38).getValues()[0];
+    var vals = sh.getRange(row, 1, 1, JOB_COLS).getValues()[0];
     if (vals[22] !== 'custom') throw new Error('Only a typed problem can be edited');
     var log = [];
     try { log = JSON.parse(vals[34] || '[]'); } catch (e) {}
@@ -1262,7 +1289,7 @@ function deleteProblemReport(id) {
     var sh = getSheet_();
     var row = findRow_(sh, id);
     if (row < 0) throw new Error('Job not found');
-    var vals = sh.getRange(row, 1, 1, 38).getValues()[0];
+    var vals = sh.getRange(row, 1, 1, JOB_COLS).getValues()[0];
     var mark = vals[22];
     if (mark !== 'custom' && mark !== 'reported' && mark !== 'nosticker' && mark !== 'nojob') {
       throw new Error('No active report to delete');
@@ -1341,7 +1368,7 @@ function solveProblem(id, photoB64, thumbB64) {
       trashFile_(photoId); trashFile_(thumbId);
       throw new Error('Job not found');
     }
-    var vals = sh.getRange(row, 1, 1, 38).getValues()[0];
+    var vals = sh.getRange(row, 1, 1, JOB_COLS).getValues()[0];
     var isProblem = vals[22] === 'reported' || vals[22] === 'nosticker' || vals[22] === 'nojob' ||
       vals[22] === 'custom' || (vals[1] === 'want' && vals[5] === 'notseen');
     if (!isProblem) {
@@ -1396,7 +1423,7 @@ function deleteSolve(id) {
     var sh = getSheet_();
     var row = findRow_(sh, id);
     if (row < 0) throw new Error('Job not found');
-    var vals = sh.getRange(row, 1, 1, 38).getValues()[0];
+    var vals = sh.getRange(row, 1, 1, JOB_COLS).getValues()[0];
     var log = [];
     try { log = JSON.parse(vals[34] || '[]'); } catch (e) {}
     if (vals[22] !== 'printed' || !log.length || log[log.length - 1].k !== 'solve') {
@@ -1457,7 +1484,7 @@ function setProblemNote(id, text) {
     var sh = getSheet_();
     var row = findRow_(sh, id);
     if (row < 0) throw new Error('Job not found');
-    var vals = sh.getRange(row, 1, 1, 38).getValues()[0];
+    var vals = sh.getRange(row, 1, 1, JOB_COLS).getValues()[0];
     var isProblem = vals[22] === 'reported' || vals[22] === 'nosticker' || vals[22] === 'nojob' ||
       vals[22] === 'custom' || (vals[1] === 'want' && vals[5] === 'notseen');
     if (!isProblem) throw new Error('This job is not on the Problem page');
@@ -1485,7 +1512,7 @@ function markDelivered(id, via, by) {
     var sh = getSheet_();
     var row = findRow_(sh, id);
     if (row < 0) throw new Error('Job not found');
-    var vals = sh.getRange(row, 1, 1, 38).getValues()[0];
+    var vals = sh.getRange(row, 1, 1, JOB_COLS).getValues()[0];
     if (vals[1] !== 'delivery') throw new Error('Delivered confirmation is for Delivery jobs');
     if (vals[5] !== 'done') throw new Error('Finish the job first (Done + proof), then confirm delivered');
     sh.getRange(row, 28).setValue(ts);
@@ -1531,7 +1558,7 @@ function markSentJnt(id) {
     var sh = getSheet_();
     var row = findRow_(sh, id);
     if (row < 0) throw new Error('Job not found');
-    var vals = sh.getRange(row, 1, 1, 38).getValues()[0];
+    var vals = sh.getRange(row, 1, 1, JOB_COLS).getValues()[0];
     if (vals[1] !== 'postage') throw new Error('Sent-to-J&T is for Postage jobs');
     if (vals[5] !== 'done') throw new Error('Finish the parcel first (Done + proof), then mark Sent');
     sh.getRange(row, 34).setValue(ts);
@@ -1702,7 +1729,7 @@ function searchHistory(q, pin, tab, category) {
   var sh = getSheet_();
   var last = sh.getLastRow();
   if (last < 2) return { results: [], total: 0, driveFolderId: masterFolder_().getId() };
-  var rows = sh.getRange(2, 1, last - 1, 38).getValues();
+  var rows = sh.getRange(2, 1, last - 1, JOB_COLS).getValues();
   var out = [];
   for (var i = rows.length - 1; i >= 0; i--) { // newest first
     var r = rows[i];
@@ -1766,7 +1793,7 @@ function getPerformance(pin) {
   var sh = getSheet_();
   var last = sh.getLastRow();
   if (last >= 2) {
-    var rows = sh.getRange(2, 1, last - 1, 38).getValues();
+    var rows = sh.getRange(2, 1, last - 1, JOB_COLS).getValues();
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
       if (r[1] === 'want') continue;

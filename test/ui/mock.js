@@ -152,6 +152,8 @@
         nextTab: (p.tab === 'want' && (p.nextTab === 'delivery' || p.nextTab === 'postage')) ? p.nextTab : '',
         nextCategory: p.nextCategory || '', nextDueAt: p.nextDueAt || '', nextJobId: '',
         alsoDefect: p.tab === 'want' && !!p.alsoDefect, defectJobId: '',
+        defectType: (p.tab === 'defect' || (p.tab === 'want' && !!p.alsoDefect)) &&
+          (p.defectType === 'designer' || p.defectType === 'production') ? p.defectType : '',
         problem: '', problemAt: '', printedAt: '', printPhotoId: '', printThumbId: '',
         deliveredAt: '', deliveredPhotoId: '', deliveredThumbId: '', problemNote: '', deliveredVia: '', deliveredBy: '', sentAt: '', probLog: []
       };
@@ -166,13 +168,14 @@
         jobs: { want: api.getJobs('want'), delivery: api.getJobs('delivery'), postage: api.getJobs('postage'), defect: api.getJobs('defect') },
         counts: api.getCounts(),
         invLastAt: db.inv.reduce(function (m, r) { return Math.max(m, Number(r.at) || 0); }, 0),
-        defectMonth: (function () { // every defect recorded this month, archived too; not deleted, not check-pushed
+        defectMonth: (function () { // every PRODUCTION defect recorded this month, archived too; not deleted, not designer
           var now = new Date();
           var from = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
           var to = new Date(now.getFullYear(), now.getMonth() + 1, 1).getTime();
           return {
             count: db.jobs.filter(function (j) {
-              return j.tab === 'defect' && j.status !== 'deleted' && !j.fromCheck && j.createdAt >= from && j.createdAt < to;
+              return j.tab === 'defect' && j.status !== 'deleted' && j.defectType !== 'designer' &&
+                (j.defectType || !j.fromCheck) && j.createdAt >= from && j.createdAt < to;
             }).length,
             target: db.defectTarget || 0, month: now.getMonth(), year: now.getFullYear()
           };
@@ -194,6 +197,11 @@
       if (!ch.photos.length) throw new Error('Photo required');
       j.note = ch.note || ''; j.category = ch.category || '';
       if (ch.jobName !== undefined) j.jobName = String(ch.jobName || '').trim().slice(0, 80);
+      if (ch.defectType !== undefined && (j.tab === 'defect' || j.alsoDefect)) {
+        j.defectType = (ch.defectType === 'designer' || ch.defectType === 'production') ? ch.defectType : '';
+        var dj2 = j.tab === 'want' && j.defectJobId && db.jobs.find(function (x) { return x.id === j.defectJobId; });
+        if (dj2) dj2.defectType = j.defectType;
+      }
       if (ch.dueAt !== undefined) {
         if (j.tab === 'want' && j.nextTab) {
           j.nextDueAt = ch.dueAt || '';
@@ -571,7 +579,8 @@
           id: 'j' + uid, tab: 'defect', category: '', note: j.note, jobName: j.jobName || '', photoIds: dP, thumbIds: dT,
           status: 'pending', createdAt: Date.now(), doneAt: '', proofPhotoId: '', proofThumbId: '',
           dueAt: '', pinnedAt: '', jsCount: dP.length, customer: j.customer, folderId: j.folderId, fromCheck: true,
-          nextTab: '', nextCategory: '', nextDueAt: '', nextJobId: '', alsoDefect: false, defectJobId: ''
+          nextTab: '', nextCategory: '', nextDueAt: '', nextJobId: '', alsoDefect: false, defectJobId: '',
+          defectType: j.defectType || ''
         };
         db.jobs.push(dj);
         j.defectJobId = dj.id;

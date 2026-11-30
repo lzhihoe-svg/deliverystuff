@@ -230,6 +230,18 @@
   .chip.soon     { background: #fef3c7; color: #92400e; }
   .chip.late     { background: #fee2e2; color: #991b1b; }
   .chip.cust     { background: #e0e7ff; color: #3730a3; }
+  /* whose defect: 🎨 designer (office) / 🏭 production (factory floor) */
+  .chip.dt-designer   { background: #f3e8ff; color: #6b21a8; }
+  .chip.dt-production { background: #ffedd5; color: #9a3412; }
+  .deftype-row { display: flex; gap: 8px; margin: 2px 0 10px; }
+  .deftype-btn {
+    flex: 1; min-width: 0; border: 2px solid #d3dcc3; background: #fff; color: #4b5142;
+    font: inherit; font-size: 14px; font-weight: 800; border-radius: 14px; padding: 13px 6px;
+    cursor: pointer; line-height: 1.25;
+  }
+  .deftype-btn .big { display: block; font-size: 24px; margin-bottom: 2px; }
+  .deftype-btn.active[data-dtype="designer"]   { background: #f3e8ff; border-color: #9333ea; color: #581c87; }
+  .deftype-btn.active[data-dtype="production"] { background: #ffedd5; border-color: #ea580c; color: #7c2d12; }
   .chip.passed   { background: #ecfccb; color: #3f6212; }
 
   .btn {
@@ -1102,6 +1114,16 @@
       <!-- second destination: the same job ALSO goes to the Defect board -->
       <div class="agent-chips" id="next-also">
         <button type="button" class="agent-chip" id="also-defect-btn">🚨 + Also check for Defect</button>
+      </div>
+    </div>
+
+    <!-- A Defect job (or a check that ALSO goes to Defect): whose defect is
+         it? Only 🏭 Production defects count toward the team's monthly tally. -->
+    <div id="deftype-wrap" style="display:none">
+      <label>🚨 Whose defect is it?</label>
+      <div class="deftype-row" id="deftype-row">
+        <button type="button" class="deftype-btn" data-dtype="designer"><span class="big">🎨</span>Designer defect</button>
+        <button type="button" class="deftype-btn" data-dtype="production"><span class="big">🏭</span>Production defect</button>
       </div>
     </div>
 
@@ -2544,7 +2566,8 @@
             (multi ? ' · ' + j.photoIds.length + ' 📷' : '') +
             ((j.nextTab || j.alsoDefect) ? ' · →' +
               (j.nextTab ? (j.nextTab === 'delivery' ? '🚚' : '📦') : '') +
-              (j.alsoDefect ? '🚨' : '') + ' after ✅' : '') +
+              (j.alsoDefect ? '🚨' + (j.defectType === 'designer' ? '🎨' : j.defectType === 'production' ? '🏭' : '') : '') +
+              ' after ✅' : '') +
             ' · ' + timeAgo(j.createdAt) + ' · ' + pending.length + ' left</div>' +
             (j.uploading || !jobMenuHtml_(j) ? '' : '<div class="rowbtn end">' + moreBtn_(j) + '</div>') +
           '</div>' +
@@ -2594,6 +2617,7 @@
       return '<div class="card">' + carouselHtml(j) +
         '<div class="body">' +
         ((j.customer && j.customer !== 'Unassigned') ? '<span class="chip cust">👤 ' + esc(j.customer) + '</span> ' : '') +
+        (j.alsoDefect ? defTypeChip_(j) : '') +
         (j.jobName ? '<div class="note" style="font-size:15px;font-weight:800">🏷️ ' + esc(j.jobName) + '</div>' : '') +
         (j.note ? '<div class="note" style="font-size:15px">📄 ' + esc(j.note) + '</div>' : '') +
         '<div class="meta">' + (isGot ? '❤️ Got it · ' : '❌ Swiped · ') + timeAgo(j.doneAt) +
@@ -3006,6 +3030,7 @@
     if (j.uploading) html += '<span class="chip up">📤 Uploading…</span> ';
     var lost = j.uploading ? 0 : j.photoIds.filter(function (id) { return !id; }).length;
     if (j.customer && j.customer !== 'Unassigned') html += '<span class="chip cust">👤 ' + esc(j.customer) + '</span> ';
+    if (j.tab === 'defect') html += defTypeChip_(j); // whose defect — decides if it counts this month
     // MAX 2 CHIPS: customer + the single most important status — the rest
     // of the story moves into the meta line below the note
     var statusChip = '';
@@ -3379,6 +3404,7 @@
     var chips = '';
     // the same "🕒 Ready by …" / "⏰ … min left" / "🚨 LATE" chip as the phone boards
     if (j.status === 'pending') chips += ' ' + dueChip(j);
+    if (j.tab === 'defect') chips += ' ' + defTypeChip_(j);
     if (pvProb_(j)) chips += '<span class="chip old">🚨 PROBLEM</span>';
     if (j.problem === 'printed') chips += '<span class="chip passed">✅ SOLVED</span>';
     var when = j.status === 'pending' ? timeAgo(j.createdAt) : timeAgo(j.doneAt || j.createdAt);
@@ -3574,6 +3600,7 @@
       '</div><div style="margin-top:12px">';
     if (j.customer && j.customer !== 'Unassigned') html += '<span class="chip cust">👤 ' + esc(j.customer) + '</span> ';
     if (j.category) html += '<span class="chip ' + j.category + '">' + (CAT_LABEL[j.category] || j.category) + '</span> ';
+    if (j.tab === 'defect' || j.alsoDefect) html += defTypeChip_(j);
     if (j.status === 'pending') html += dueChip(j);
     html += '</div>';
     if (j.jobName) html += '<div class="note" style="margin-top:6px;font-weight:800">🏷️ ' + esc(j.jobName) + '</div>';
@@ -3601,7 +3628,8 @@
   }
 
   /**
-   * 🎯 Defects recorded THIS MONTH, on top of the TV's Defect column — the
+   * 🎯 🏭 PRODUCTION defects recorded THIS MONTH (🎨 Designer defects are
+   * the office's and never count), on top of the TV's Defect column — the
    * number the team's reward rides on. It comes from the server, counted
    * over every job ever posted, so clearing fixed defects off the board
    * never lowers it. With a limit set: green while safely under, amber
@@ -3625,7 +3653,7 @@
     return '<div class="pv-month' + cls + (isAdmin() ? ' tap' : '') + '" id="pv-month"' +
       (isAdmin() ? ' onclick="openDefectTarget()"' : '') + '>' +
       '<div class="n">' + n + '</div>' +
-      '<div class="l">Defects · ' + MONS[m.month] + ' ' + m.year + '</div>' +
+      '<div class="l">🏭 Production defects<br>' + MONS[m.month] + ' ' + m.year + '</div>' +
       (line ? '<div class="t">' + line + '</div>' : '') + '</div>';
   }
   /** Admin taps the tally → set / change / remove the monthly limit. */
@@ -4516,8 +4544,23 @@
     document.getElementById('due-wrap').style.display =
       (state.tab === 'delivery' || state.tab === 'postage' || (isWant && nt)) ? 'block' : 'none';
     if (state.tab !== 'want' || goes) renderAgentChips();
+    document.getElementById('deftype-wrap').style.display = needDefType_() ? 'block' : 'none';
+    document.getElementById('deftype-row').querySelectorAll('button').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-dtype') === (state.upload.defectType || ''));
+    });
     syncPhotoGroups_();
     document.getElementById('btn-submit').textContent = submitLabel_();
+  }
+  /** This post is (or will become) a Defect job → it needs the 🎨 / 🏭 label. */
+  function needDefType_() {
+    if (state.stickerMode) return false;
+    return state.tab === 'defect' || (state.tab === 'want' && !!state.upload.alsoDefect);
+  }
+  /** 🎨 Designer / 🏭 Production chip for a labelled defect ('' when unlabelled). */
+  function defTypeChip_(j) {
+    if (j.defectType === 'designer') return '<span class="chip dt-designer">🎨 Designer</span> ';
+    if (j.defectType === 'production') return '<span class="chip dt-production">🏭 Production</span> ';
+    return '';
   }
   /** The Post button SAYS where a Checking job goes after the swipe, so the
       choice is confirmed before it is posted. */
@@ -4548,6 +4591,11 @@
     this.querySelectorAll('button').forEach(function (x) { x.classList.remove('active'); });
     b.classList.add('active');
   });
+  document.getElementById('deftype-row').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    state.upload.defectType = b.getAttribute('data-dtype');
+    this.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === b); });
+  });
   // 🚨 toggle: ALSO push a Defect-check job on ❤️ — on its own, or on top
   // of Delivery / Postage (some jobs must be checked for defects AND go out)
   document.getElementById('also-defect-btn').addEventListener('click', function () {
@@ -4568,7 +4616,8 @@
     // for Postage still opens with its Jobsheet | Waybill split
     state.upload = { photos: [], js: [], wb: [], cat: job ? (job.category || '') : '',
       nextTab: job ? (job.nextTab || '') : '', nextCat: job ? (job.nextCategory || '') : '',
-      alsoDefect: job ? !!job.alsoDefect : false };
+      alsoDefect: job ? !!job.alsoDefect : false,
+      defectType: job ? (job.defectType || '') : '' };
     document.getElementById('next-chips').querySelectorAll('button').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-next') === state.upload.nextTab);
     });
@@ -4770,6 +4819,14 @@
       dueMs = state.upload.dueWas.ms;
     }
     var alsoDefect = isWant ? !!state.upload.alsoDefect : false;
+    // a NEW defect must say whose it is (an old unlabelled job may be saved as it was)
+    var needType = needDefType_();
+    var defectType = needType ? (state.upload.defectType || '') : '';
+    if (needType && !defectType && !state.editing) {
+      toast('🚨 Choose: 🎨 Designer or 🏭 Production defect');
+      document.getElementById('deftype-wrap').scrollIntoView({ block: 'center' });
+      return;
+    }
     var needName = state.tab !== 'want' || nextTab || alsoDefect;
     var customer = needName ? document.getElementById('upload-customer').value.trim() : '';
     // an edit whose customer field got accidentally CLEARED keeps the job's
@@ -4906,6 +4963,12 @@
           }
           var list = state.jobs[editTab];
           for (var k = 0; k < list.length; k++) if (list[k].id === job.id) { list[k] = job; break; }
+          // a check re-labelled AFTER it pushed its Defect job: the server
+          // re-labelled that job too — mirror it so the board is right at once
+          if (job.tab === 'want' && job.defectJobId) {
+            state.jobs.defect.forEach(function (d) { if (d.id === job.defectJobId) d.defectType = job.defectType || ''; });
+            saveJobsCache('defect');
+          }
           saveJobsCache(editTab);
           busy(false); closeUpload(); renderAll(); updateBadgeLocal();
           toast('💾 Saved!');
@@ -4918,6 +4981,7 @@
         .editJob(state.editing.id, {
           note: note,
           jobName: jobName,
+          defectType: needType ? defectType : undefined,
           category: state.tab === 'delivery' ? state.upload.cat : (state.editing.category || ''),
           dueAt: dueMs,
           jsCount: jsCount,
@@ -4950,7 +5014,7 @@
       dueAt: isWant ? '' : dueMs, jsCount: jsCount, customer: customer || 'Unassigned',
       nextTab: nextTab, nextCategory: nextTab === 'delivery' ? state.upload.nextCat : '',
       nextDueAt: nextTab ? dueMs : '', nextJobId: '',
-      alsoDefect: alsoDefect, defectJobId: '', uploading: true
+      alsoDefect: alsoDefect, defectJobId: '', defectType: defectType, uploading: true
     };
     state.jobs[postTab].unshift(tempJob);
     inflightJobs.push(tempJob);
@@ -4984,7 +5048,8 @@
       nextTab: nextTab,
       nextCategory: nextTab === 'delivery' ? state.upload.nextCat : '',
       nextDueAt: nextTab ? dueMs : '',
-      alsoDefect: alsoDefect
+      alsoDefect: alsoDefect,
+      defectType: defectType
     }] };
     var photoRecs = [];
     for (var pi = 1; pi < fulls.length; pi++) {
