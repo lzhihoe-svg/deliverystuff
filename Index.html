@@ -603,6 +603,19 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .pv-count b { color: var(--blue); font-size: 12px; }
+  /* 🎯 this month's defect tally — the number the team's reward rides on.
+     Big enough to read from across the factory; colour says how it stands. */
+  .pv-month {
+    border-radius: 12px; padding: 8px 8px 9px; margin: 2px 0 8px; text-align: center;
+    background: #f1f5f9; border: 2px solid #cbd5e1; color: #334155;
+  }
+  .pv-month .n { font-size: 46px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
+  .pv-month .l { font-size: 10.5px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; margin-top: 3px; }
+  .pv-month .t { font-size: 11.5px; font-weight: 800; margin-top: 5px; line-height: 1.3; }
+  .pv-month.ok   { background: #dcfce7; border-color: #16a34a; color: #14532d; }
+  .pv-month.warn { background: #fef3c7; border-color: #f59e0b; color: #78350f; }
+  .pv-month.over { background: #fee2e2; border-color: #dc2626; color: #7f1d1d; }
+  .pv-month.tap { cursor: pointer; }
   /* status group inside a column */
   .pv-sec {
     font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em;
@@ -723,6 +736,8 @@
   #chrono-overlay { z-index: 65; }
   /* the raise-a-problem box can open ON TOP of the Problem page */
   #raise-overlay { z-index: 65; }
+  /* the monthly-limit box opens from the TV */
+  #target-overlay { z-index: 65; }
   .sheet {
     position: relative; background: #fdfdfb; width: 100%; max-width: 480px;
     border-radius: 26px; padding: 22px 18px; max-height: 92vh;
@@ -1284,6 +1299,21 @@
   <div class="sheet" style="max-width:640px">
     <button class="x-close" onclick="closePvd()">✕</button>
     <div id="pvd-body"></div>
+  </div>
+</div>
+
+<!-- ================= 🎯 MONTHLY DEFECT LIMIT (admin, opened from the TV) ================= -->
+<div class="overlay" id="target-overlay">
+  <div class="sheet" style="max-width:360px">
+    <button class="x-close" onclick="closeDefectTarget()">✕</button>
+    <h2>🎯 Monthly defect limit</h2>
+    <p style="font-size:13px;color:var(--muted);margin:-6px 0 4px">
+      The team wins the reward when the month ends with <b>fewer</b> defects
+      than this number. Leave it empty for no target.
+    </p>
+    <input type="number" id="target-input" min="0" max="9999" inputmode="numeric" placeholder="Example: 10"
+           onkeydown="if(event.key==='Enter')saveDefectTarget()">
+    <button class="btn green" style="margin-top:14px" onclick="saveDefectTarget()">💾 Save limit</button>
   </div>
 </div>
 
@@ -2173,6 +2203,7 @@
         if (!outboxResumed) { outboxResumed = true; outboxResume_(); }
         state.loadedOnce = true;
         if (res.invLastAt !== undefined) state.invLastAt = res.invLastAt;
+        if (res.defectMonth) state.defectMonth = res.defectMonth;
         renderAll(); renderBadges(res.counts);
         refreshSpin(false);
         syncAfterData();
@@ -3569,6 +3600,55 @@
     loadImages();
   }
 
+  /**
+   * 🎯 Defects recorded THIS MONTH, on top of the TV's Defect column — the
+   * number the team's reward rides on. It comes from the server, counted
+   * over every job ever posted, so clearing fixed defects off the board
+   * never lowers it. With a limit set: green while safely under, amber
+   * when close, red once the limit is reached.
+   */
+  function defectMonthHtml_() {
+    var m = state.defectMonth;
+    if (!m) return '';
+    var MONS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var n = Number(m.count) || 0, t = Number(m.target) || 0;
+    var cls = '', line = '';
+    if (!t) {
+      if (isAdmin()) line = '🎯 Tap to set this month\'s limit';
+    } else if (n >= t) {
+      cls = ' over'; line = '❌ Limit of ' + t + ' reached — no reward';
+    } else {
+      var left = t - n; // this many more defects and the reward is gone
+      cls = left <= Math.max(1, Math.ceil(t * 0.2)) ? ' warn' : ' ok';
+      line = (cls === ' warn' ? '⚠️' : '🎯') + ' Reward if under ' + t + ' · ' + left + ' more loses it';
+    }
+    return '<div class="pv-month' + cls + (isAdmin() ? ' tap' : '') + '" id="pv-month"' +
+      (isAdmin() ? ' onclick="openDefectTarget()"' : '') + '>' +
+      '<div class="n">' + n + '</div>' +
+      '<div class="l">Defects · ' + MONS[m.month] + ' ' + m.year + '</div>' +
+      (line ? '<div class="t">' + line + '</div>' : '') + '</div>';
+  }
+  /** Admin taps the tally → set / change / remove the monthly limit. */
+  function openDefectTarget() {
+    if (!isAdmin()) return;
+    var t = (state.defectMonth && Number(state.defectMonth.target)) || 0;
+    document.getElementById('target-input').value = t ? t : '';
+    document.getElementById('target-overlay').classList.add('show');
+    setTimeout(function () { document.getElementById('target-input').focus(); }, 120);
+  }
+  function closeDefectTarget() { document.getElementById('target-overlay').classList.remove('show'); }
+  function saveDefectTarget() {
+    var v = document.getElementById('target-input').value.trim();
+    var n = v === '' ? 0 : Math.floor(Number(v));
+    if (!(n >= 0 && n <= 9999)) { toast('🔢 Type a number from 0 to 9999'); return; }
+    closeDefectTarget();
+    if (state.defectMonth) state.defectMonth.target = n;
+    lastLocalChangeAt = Date.now(); // a refresh already on its way must not put the old limit back
+    if (state.prodView) renderProdView();
+    toast(n ? '🎯 Limit saved — reward if under ' + n + ' defects' : '🎯 Limit removed');
+    gsCall('setDefectTarget', [n, state.pin], function () {}, bgFail);
+  }
+
   function renderProdView() {
     // Checking has its own swipe page — the TV shows the production boards
     ['delivery', 'postage', 'defect'].forEach(function (tb) {
@@ -3585,7 +3665,8 @@
       });
       var groups = pvGroups_(tb, jobs);
       // per-status counts, e.g. "⏳ To Do 7 · 📦 J&T 9 · ✔ Sent 3"
-      var html = '<div class="pv-count">' + groups.map(function (grp) {
+      var html = (tb === 'defect' ? defectMonthHtml_() : '') +
+        '<div class="pv-count">' + groups.map(function (grp) {
         return grp.sh + ' <b>' + grp.jobs.length + '</b>';
       }).join(' · ') + '</div>';
       var any = false;
@@ -5152,7 +5233,7 @@
   })();
 
   // close any modal by clicking/tapping the dark backdrop
-  ['upload-overlay', 'role-overlay', 'confirm-overlay', 'reset-overlay', 'history-overlay', 'stats-overlay', 'problem-overlay', 'menu-overlay', 'jobmenu-overlay', 'inventory-overlay', 'deliv-overlay', 'perf-overlay', 'chrono-overlay', 'raise-overlay', 'pvd-overlay'].forEach(function (id) {
+  ['upload-overlay', 'role-overlay', 'confirm-overlay', 'reset-overlay', 'history-overlay', 'stats-overlay', 'problem-overlay', 'menu-overlay', 'jobmenu-overlay', 'inventory-overlay', 'deliv-overlay', 'perf-overlay', 'chrono-overlay', 'raise-overlay', 'pvd-overlay', 'target-overlay'].forEach(function (id) {
     document.getElementById(id).addEventListener('click', function (e) {
       if (e.target !== this) return;
       if (id === 'role-overlay') closeRoleModal();
@@ -5169,6 +5250,7 @@
       else if (id === 'chrono-overlay') closeChrono();
       else if (id === 'raise-overlay') closeRaise();
       else if (id === 'pvd-overlay') closePvd();
+      else if (id === 'target-overlay') closeDefectTarget();
       else closeUpload();
     });
   });

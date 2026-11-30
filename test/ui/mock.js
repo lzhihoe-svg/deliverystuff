@@ -165,8 +165,26 @@
       return {
         jobs: { want: api.getJobs('want'), delivery: api.getJobs('delivery'), postage: api.getJobs('postage'), defect: api.getJobs('defect') },
         counts: api.getCounts(),
-        invLastAt: db.inv.reduce(function (m, r) { return Math.max(m, Number(r.at) || 0); }, 0)
+        invLastAt: db.inv.reduce(function (m, r) { return Math.max(m, Number(r.at) || 0); }, 0),
+        defectMonth: (function () { // every defect recorded this month, archived too; not deleted, not check-pushed
+          var now = new Date();
+          var from = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+          var to = new Date(now.getFullYear(), now.getMonth() + 1, 1).getTime();
+          return {
+            count: db.jobs.filter(function (j) {
+              return j.tab === 'defect' && j.status !== 'deleted' && !j.fromCheck && j.createdAt >= from && j.createdAt < to;
+            }).length,
+            target: db.defectTarget || 0, month: now.getMonth(), year: now.getFullYear()
+          };
+        })()
       };
+    },
+    setDefectTarget: function (n, pin) {
+      requireAdmin(pin);
+      n = Math.floor(Number(n));
+      if (!(n >= 0 && n <= 9999)) throw new Error('Type a number from 0 to 9999');
+      db.defectTarget = n;
+      return { target: n };
     },
     editJob: function (id, ch, pin) {
       requireAdmin(pin);

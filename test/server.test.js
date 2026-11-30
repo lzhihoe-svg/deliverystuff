@@ -1482,6 +1482,62 @@ console.log('\n== getPerformance (daily production KPI, 14 days) ==');
     'a job archived without finishing stops counting as workload (no eternal backlog)');
 }
 
+console.log('\n== 🎯 defects this month (team reward tally) ==');
+{
+  const { ctx, sheetData } = makeEnv();
+  let m = ctx.getAllData().defectMonth;
+  const now = new Date();
+  check(m && m.count === 0 && m.target === 0, 'empty sheet: 0 defects, no limit');
+  check(m.month === now.getMonth() && m.year === now.getFullYear(), 'tally names the current month');
+
+  const d1 = ctx.addJob({ tab: 'defect', category: '', note: 'd1', customer: 'A', photos: [B64], thumbs: [B64], jsCount: 1 });
+  const d2 = ctx.addJob({ tab: 'defect', category: '', note: 'd2', customer: 'B', photos: [B64], thumbs: [B64], jsCount: 1 });
+  const d3 = ctx.addJob({ tab: 'defect', category: '', note: 'd3', customer: 'C', photos: [B64], thumbs: [B64], jsCount: 1 });
+  ctx.addJob({ tab: 'postage', category: '', note: 'parcel', photos: [B64, B64], thumbs: [B64, B64], jsCount: 1 });
+  ctx.addJob({ tab: 'delivery', category: 'bus', note: 'bus', photos: [B64], thumbs: [B64] });
+  check(ctx.getAllData().defectMonth.count === 3, '3 defects posted → 3 (other tabs never count)');
+
+  // "also check for Defect" inspection jobs are QC work, not found defects
+  const qc = ctx.addJob({ tab: 'want', category: '', note: 'qc', customer: 'SN', photos: [B64], thumbs: [B64], alsoDefect: true });
+  const pushed = ctx.updateStatus(qc.id, 'got', null, null, null);
+  check(!!pushed.pushedDefect && ctx.getJobs('defect').some(j => j.id === pushed.pushedDefect.id),
+    'the check-pushed Defect job exists on the Defect tab…');
+  check(ctx.getAllData().defectMonth.count === 3, '…but is NOT counted against the team');
+
+  // fixing a defect or clearing the board must never lower the tally
+  ctx.updateStatus(d1.id, 'done', B64, B64, null);
+  check(ctx.getAllData().defectMonth.count === 3, 'a fixed defect still counts');
+  ctx.resetAll(PIN);
+  check(ctx.getJobs('defect').length === 0, 'RESET clears the Defect board…');
+  check(ctx.getAllData().defectMonth.count === 3, '…the month tally stays 3');
+
+  // an admin-deleted (mistaken) post comes off; Restore puts it back
+  ctx.deleteJob(d2.id, PIN);
+  check(ctx.getAllData().defectMonth.count === 2, 'admin delete removes it from the tally');
+  ctx.restoreJob(d2.id, PIN);
+  check(ctx.getAllData().defectMonth.count === 3, 'Restore brings it back');
+
+  // last month's defects belong to last month
+  const first = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  sheetData.find(r => r[0] === d3.id)[7] = first - 1000;
+  check(ctx.getAllData().defectMonth.count === 2, 'a defect posted last month is not in this month');
+  sheetData.find(r => r[0] === d3.id)[7] = first;
+  check(ctx.getAllData().defectMonth.count === 3, 'the very first second of the month counts');
+
+  // the limit — admin only
+  throws(() => ctx.setDefectTarget(10, ''), 'staff cannot set the limit');
+  throws(() => ctx.setDefectTarget(10, '9999'), 'wrong PIN cannot set the limit');
+  check(ctx.getAllData().defectMonth.target === 0, 'a refused attempt changes nothing');
+  check(ctx.setDefectTarget(10, PIN).target === 10 && ctx.getAllData().defectMonth.target === 10, 'admin sets the limit → 10');
+  check(ctx.setDefectTarget('7.9', PIN).target === 7, 'a typed decimal is floored (7.9 → 7)');
+  throws(() => ctx.setDefectTarget(-1, PIN), 'negative limit refused');
+  throws(() => ctx.setDefectTarget(10000, PIN), 'absurd limit refused');
+  throws(() => ctx.setDefectTarget('abc', PIN), 'non-number refused');
+  check(ctx.getAllData().defectMonth.target === 7, 'refused values keep the old limit');
+  ctx.setDefectTarget(0, PIN);
+  check(ctx.getAllData().defectMonth.target === 0, '0 removes the limit');
+}
+
 console.log('\n================================');
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

@@ -946,12 +946,52 @@ function invLastAt_() {
   } catch (e) { return 0; }
 }
 
+/**
+ * 🎯 Monthly defect tally — the number the team's reward rides on.
+ * Counts every defect RECORDED this calendar month (by the date it was
+ * posted), INCLUDING ones already fixed and cleared off the board by
+ * CLEAR DONE / RESET / Hide — the tally must never shrink because the
+ * board was tidied.
+ * NOT counted:
+ *  - defects an admin deleted (posted by mistake; Restore brings them back)
+ *  - the "also check for Defect" jobs a ❤️ swipe creates — those are
+ *    inspection requests, not defects that were found
+ */
+function defectMonth_(rows) {
+  var now = new Date();
+  var from = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  var to = new Date(now.getFullYear(), now.getMonth() + 1, 1).getTime();
+  var n = 0;
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (r[1] !== 'defect' || r[5] === 'deleted' || r[6] === 'check') continue;
+    var at = Number(r[7] || 0);
+    if (at >= from && at < to) n++;
+  }
+  var target = Number(PropertiesService.getScriptProperties().getProperty('DEFECT_TARGET')) || 0;
+  return { count: n, target: target, month: now.getMonth(), year: now.getFullYear() };
+}
+
+/**
+ * ADMIN ONLY. The monthly defect LIMIT shown on the Production View: the
+ * team wins when the month ends with FEWER defects than this. 0 = no target.
+ */
+function setDefectTarget(n, pin) {
+  requireAdmin_(pin);
+  n = Math.floor(Number(n));
+  if (!(n >= 0 && n <= 9999)) throw new Error('Type a number from 0 to 9999');
+  var props = PropertiesService.getScriptProperties();
+  if (n) props.setProperty('DEFECT_TARGET', String(n));
+  else props.deleteProperty('DEFECT_TARGET');
+  return { target: n };
+}
+
 function getAllData() {
   var sh = getSheet_();
   var last = sh.getLastRow();
   var jobs = { want: [], delivery: [], postage: [], defect: [] };
   var counts = { want: 0, delivery: 0, postage: 0, defect: 0 };
-  if (last < 2) return { jobs: jobs, counts: counts, invLastAt: invLastAt_() };
+  if (last < 2) return { jobs: jobs, counts: counts, invLastAt: invLastAt_(), defectMonth: defectMonth_([]) };
   var rows = sh.getRange(2, 1, last - 1, 38).getValues();
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i];
@@ -961,8 +1001,9 @@ function getAllData() {
     if (j.status === 'pending') counts[r[1]]++;
   }
   jobs.want.reverse(); jobs.delivery.reverse(); jobs.postage.reverse(); jobs.defect.reverse();
-  // invLastAt rides along so the header can show "📦 Stock counted 3 days ago"
-  return { jobs: jobs, counts: counts, invLastAt: invLastAt_() };
+  // invLastAt rides along so the header can show "📦 Stock counted 3 days ago";
+  // defectMonth is counted over ALL rows (archived too) — see defectMonth_
+  return { jobs: jobs, counts: counts, invLastAt: invLastAt_(), defectMonth: defectMonth_(rows) };
 }
 
 /**

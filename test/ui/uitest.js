@@ -2222,6 +2222,95 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   await viaMenu('#prodview-btn');
   await sleep(500);
 
+  // 🎯 DEFECTS THIS MONTH — the tally the team's reward rides on
+  console.log('\n-- 🎯 TV: defects this month + the reward limit --');
+  const tallyRole = await page.evaluate(() => window.__kilang.role);
+  const tallyOf = () => page.evaluate(() => {
+    const n = new Date();
+    const from = new Date(n.getFullYear(), n.getMonth(), 1).getTime();
+    const to = new Date(n.getFullYear(), n.getMonth() + 1, 1).getTime();
+    return window.__mockdb.jobs.filter(j => j.tab === 'defect' && j.status !== 'deleted' && !j.fromCheck &&
+      j.createdAt >= from && j.createdAt < to).length;
+  });
+  const banner = () => page.evaluate(() => {
+    const b = document.querySelector('#pv-defect #pv-month');
+    if (!b) return null;
+    const col = document.getElementById('pv-defect').getBoundingClientRect(), r = b.getBoundingClientRect();
+    return { n: b.querySelector('.n').textContent, l: b.querySelector('.l').textContent,
+      t: (b.querySelector('.t') || {}).textContent || '', cls: b.className,
+      fits: r.left >= col.left - 1 && r.right <= col.right + 1 };
+  });
+  const setLimit = async v => {
+    await page.locator('#pv-month').click(); await sleep(250);
+    await page.fill('#target-input', String(v));
+    await page.click('#target-overlay .btn.green'); await sleep(450);
+  };
+  await page.evaluate(() => { window.__mockdb.defectTarget = 0; setRole('staff', ''); refresh(); });
+  await sleep(500);
+  const tally0 = await tallyOf();
+  let bn = await banner();
+  check(tally0 >= 1 && bn && bn.n === String(tally0), 'Defect column shows this month\'s count (' + tally0 + ')');
+  check(bn.l.indexOf('Defects') >= 0 && bn.l.indexOf(String(new Date().getFullYear())) >= 0, 'labelled with the month + year');
+  check(bn.fits, 'the tally fits inside the Defect column');
+  check(bn.cls.indexOf('tap') < 0 && bn.t === '', 'staff: no limit yet → just the number, not tappable');
+  await page.evaluate(() => openDefectTarget()); await sleep(200);
+  check(!await page.locator('#target-overlay').isVisible(), 'staff cannot open the limit box');
+
+  await page.evaluate(() => { setRole('admin', '1234'); renderProdView(); }); await sleep(300);
+  bn = await banner();
+  check(bn.cls.indexOf('tap') >= 0 && bn.t.indexOf('Tap to set') >= 0, 'admin is invited to set the limit');
+  await page.locator('#pv-month').click(); await sleep(250);
+  check(await page.locator('#target-overlay').isVisible(), 'admin taps the tally → limit box opens above the TV');
+  await page.fill('#target-input', '-5');
+  await page.click('#target-overlay .btn.green'); await sleep(250);
+  check(await page.locator('#target-overlay').isVisible() && await page.evaluate(() => !window.__mockdb.defectTarget),
+    'a nonsense limit is refused, nothing saved');
+  await page.evaluate(() => closeDefectTarget()); await sleep(150);
+
+  await setLimit(tally0 + 10);
+  bn = await banner();
+  check(bn.cls.indexOf(' ok') >= 0 && bn.t.indexOf('Reward if under ' + (tally0 + 10)) >= 0 && bn.t.indexOf('10 more') >= 0,
+    'safely under the limit → green, "Reward if under ' + (tally0 + 10) + ' · 10 more loses it"');
+  check(await page.evaluate(() => window.__mockdb.defectTarget) === tally0 + 10, 'the limit is saved on the server');
+  await page.evaluate(() => refresh()); await sleep(500);
+  check((await banner()).t.indexOf('Reward if under ' + (tally0 + 10)) >= 0, 'the limit survives a refresh');
+
+  await setLimit(tally0 + 1);
+  bn = await banner();
+  check(bn.cls.indexOf('warn') >= 0 && bn.t.indexOf('1 more') >= 0, 'one defect from losing it → amber warning');
+
+  // one more defect gets posted → the count moves, and the limit is hit
+  await page.evaluate(() => {
+    window.__mockapi.addJob({ tab: 'defect', category: '', note: 'TALLY-extra', customer: 'ZZ', photos: ['tx1'], thumbs: ['tx1'], jsCount: 1 });
+    refresh();
+  });
+  await sleep(500);
+  bn = await banner();
+  check(bn.n === String(tally0 + 1), 'a newly posted defect raises the count');
+  check(bn.cls.indexOf('over') >= 0 && bn.t.indexOf('no reward') >= 0, 'limit reached → red, "no reward"');
+  await page.evaluate(() => { // take the extra one out again: later sections count the board
+    const i = window.__mockdb.jobs.findIndex(j => j.note === 'TALLY-extra');
+    if (i >= 0) window.__mockdb.jobs.splice(i, 1);
+    refresh();
+  });
+  await sleep(500);
+  check((await banner()).n === String(tally0), 'count follows the sheet back down');
+
+  await page.evaluate(() => setRole('staff', '')); await sleep(200);
+  await page.evaluate(() => renderProdView()); await sleep(200);
+  bn = await banner();
+  check(bn.cls.indexOf('tap') < 0 && bn.t.indexOf('Reward if under') >= 0, 'staff SEE the target but cannot change it');
+  await page.evaluate(() => { setRole('admin', '1234'); renderProdView(); }); await sleep(300);
+
+  await page.locator('#pv-month').click(); await sleep(250);
+  check(await page.inputValue('#target-input') === String(tally0 + 1), 'the box opens with the current limit');
+  await page.mouse.click(5, 5); await sleep(250);
+  check(!await page.locator('#target-overlay').isVisible(), 'tapping outside closes the box');
+  await setLimit('');
+  bn = await banner();
+  check(await page.evaluate(() => !window.__mockdb.defectTarget) && bn.t.indexOf('Tap to set') >= 0, 'empty box → limit removed');
+  await page.evaluate(r => { setRole(r, r === 'admin' ? '1234' : ''); renderProdView(); }, tallyRole); await sleep(300);
+
   // 👁️ SIMPLE VIEW — Problems column folds away, other three widen
   check((await page.locator('#pv-simple-btn').textContent()).indexOf('Simple view') >= 0,
     'TV header has a 👁️ Simple view button');
