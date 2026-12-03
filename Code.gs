@@ -60,7 +60,8 @@ function ensureSetup_() {
                     'nextTab', 'nextCategory', 'nextDueAt', 'nextJobId',
                     'problem', 'problemAt', 'printedAt', 'printPhotoId', 'printThumbId',
                     'deliveredAt', 'deliveredPhotoId', 'deliveredThumbId', 'problemNote', 'deliveredVia', 'deliveredBy', 'sentAt',
-                    'probLog', 'alsoDefect', 'defectJobId', 'jobName', 'defectType', 'alsoSent', 'proofOrigId']);
+                    'probLog', 'alsoDefect', 'defectJobId', 'jobName', 'defectType', 'alsoSent', 'proofOrigId',
+                    'telegram', 'testKind', 'pic']);
       sh.setFrozenRows(1);
       props.setProperty('SHEET_ID', ss.getId());
     }
@@ -73,7 +74,15 @@ function ensureSetup_() {
   }
 }
 
-var JOB_COLS = 41; // width of one job row (see the header in ensureSetup_)
+var JOB_COLS = 44; // width of one job row (see the header in ensureSetup_)
+
+/** 🧪 Test-print details. telegram: must the worker ALSO upload the picture
+    to Telegram ('yes' | 'no'); testKind: what the customer wants to see —
+    a sewn sample or just a picture ('sewing' | 'picture'); pic: the person
+    in charge of this customer. '' = not set (older jobs). */
+function yesNo_(v) { return v === 'yes' || v === 'no' ? v : ''; }
+function testKind_(v) { return v === 'sewing' || v === 'picture' ? v : ''; }
+function pic_(v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, 40); }
 
 /** Whose fault a defect is: 'designer' (artwork / office) or 'production'
     (the factory floor). '' = not labelled (jobs from before the labels). */
@@ -91,7 +100,8 @@ function getSheet_() {
   if (props.getProperty('JOB_COLS') !== String(JOB_COLS)) {
     var have = sh.getMaxColumns();
     if (have < JOB_COLS) sh.insertColumnsAfter(have, JOB_COLS - have);
-    sh.getRange(1, 36, 1, 6).setValues([['alsoDefect', 'defectJobId', 'jobName', 'defectType', 'alsoSent', 'proofOrigId']]);
+    sh.getRange(1, 36, 1, 9).setValues([['alsoDefect', 'defectJobId', 'jobName', 'defectType', 'alsoSent', 'proofOrigId',
+      'telegram', 'testKind', 'pic']]);
     props.setProperty('JOB_COLS', String(JOB_COLS));
   }
   return sh;
@@ -148,12 +158,13 @@ function jobLabel_(id) {
     var sh = getSheet_();
     var row = findRow_(sh, id);
     if (row > 0) {
-      var v = sh.getRange(row, 1, 1, 18).getValues()[0];
+      var v = sh.getRange(row, 1, 1, 19).getValues()[0];
       return { tab: v[1], category: v[2], note: v[3], jsCount: Number(v[15]) || 0,
-               customer: v[16] || '', folderId: v[17] || '' };
+               customer: v[16] || '', folderId: v[17] || '',
+               kindTab: (v[1] === 'want' && v[18] === 'test') ? 'test' : v[1] };
     }
   } catch (e) {}
-  return { tab: '', category: '', note: '', jsCount: 0, customer: '', folderId: '' };
+  return { tab: '', category: '', note: '', jsCount: 0, customer: '', folderId: '', kindTab: '' };
 }
 
 /** Get-or-create a child folder by name. */
@@ -200,11 +211,11 @@ function photoKind_(tab, jsCount, index) {
   // 'want' is in the list because a Checking jobsheet prepared for Postage
   // carries the same Jobsheet | Waybill split, and SHARES these files with
   // the postage job it becomes after the ❤️ swipe.
-  if ((tab === 'postage' || tab === 'defect' || tab === 'want') && jsCount > 0) {
+  if ((tab === 'postage' || tab === 'defect' || tab === 'want' || tab === 'test') && jsCount > 0) {
     if (index < jsCount) return 'Jobsheet ' + (index + 1);
-    return (tab === 'defect' ? 'Defect ' : 'Waybill ') + (index - jsCount + 1);
+    return (tab === 'defect' ? 'Defect ' : tab === 'test' ? 'Printed ' : 'Waybill ') + (index - jsCount + 1);
   }
-  if (tab === 'test') return 'Jobsheet ' + (index + 1); // a test print is posted with its jobsheet only
+  if (tab === 'test') return 'Jobsheet ' + (index + 1); // a test print posted with its jobsheet only
   return 'Photo ' + (index + 1);
 }
 
@@ -326,7 +337,9 @@ function rowToJob_(r) {
     alsoJobId: String(r[39] || '').split(':')[1] || '',
     // 🧪 TEST prints: the proof exactly as the camera took it (no shrinking),
     // kept in Drive next to the light copy the app shows
-    proofOrigId: r[40] || ''
+    proofOrigId: r[40] || '',
+    // 🧪 Test-print details (also on a check that goes to Test after ❤️)
+    telegram: yesNo_(r[41]), testKind: testKind_(r[42]), pic: r[43] ? String(r[43]) : ''
   };
 }
 
@@ -374,7 +387,7 @@ function addJob(payload) {
 
   var photoIds = [], thumbIds = [];
   for (var i = 0; i < payload.photos.length; i++) {
-    var kind = photoKind_(payload.tab, jsCount, i);
+    var kind = photoKind_((payload.tab === 'want' && payload.nextTab === 'test') ? 'test' : payload.tab, jsCount, i);
     photoIds.push(savePhotoTo_(folder, payload.photos[i], fileLabel_(kind, customer)));
     var t = payload.thumbs && payload.thumbs[i];
     thumbIds.push(t ? savePhotoTo_(folder, t, fileLabel_(kind + ' (thumb)', customer)) : '');
@@ -382,7 +395,8 @@ function addJob(payload) {
 
   // check-first pipeline (Checking tab only): after ❤️ Got It the job is
   // auto-sent to nextTab with these prepared details
-  var nextTab = (payload.tab === 'want' && (payload.nextTab === 'delivery' || payload.nextTab === 'postage'))
+  var nextTab = (payload.tab === 'want' &&
+    (payload.nextTab === 'delivery' || payload.nextTab === 'postage' || payload.nextTab === 'test'))
     ? payload.nextTab : '';
   var nextCategory = nextTab === 'delivery' ? (payload.nextCategory || '') : '';
   var nextDueAt = nextTab && payload.nextDueAt ? Number(payload.nextDueAt) : '';
@@ -391,6 +405,11 @@ function addJob(payload) {
   // whose defect it is — only meaningful on a Defect job, or on a check
   // that will become one
   var defectType = (payload.tab === 'defect' || alsoDefect) ? defectType_(payload.defectType) : '';
+  // 🧪 test-print details — on a Test job, or on a check that becomes one
+  var isTest = payload.tab === 'test' || nextTab === 'test';
+  var telegram = isTest ? yesNo_(payload.telegram) : '';
+  var testKind = isTest ? testKind_(payload.testKind) : '';
+  var pic = isTest ? pic_(payload.pic) : '';
 
   var existing = null;
   var lock = LockService.getScriptLock();
@@ -411,7 +430,8 @@ function addJob(payload) {
         nextTab, nextCategory, nextDueAt, '',
         '', '', '', '', '',
         '', '', '', '', '', '', '', '',
-        alsoDefect ? 1 : '', '', jobName, defectType
+        alsoDefect ? 1 : '', '', jobName, defectType, '', '',
+        telegram, testKind, pic
       ]);
     }
   } finally {
@@ -429,7 +449,8 @@ function addJob(payload) {
     thumbIds: thumbIds, proofThumbId: '', dueAt: dueAt, pinnedAt: '',
     jsCount: jsCount, customer: customer,
     nextTab: nextTab, nextCategory: nextCategory, nextDueAt: nextDueAt, nextJobId: '',
-    alsoDefect: alsoDefect, defectJobId: '', jobName: jobName, defectType: defectType
+    alsoDefect: alsoDefect, defectJobId: '', jobName: jobName, defectType: defectType,
+    alsoTab: '', alsoJobId: '', proofOrigId: '', telegram: telegram, testKind: testKind, pic: pic
   };
 }
 
@@ -519,7 +540,7 @@ function addPhotoToJob(id, index, fullB64, thumbB64) {
   // Photos file into the SAME job folder photo 1 created.
   var lbl = jobLabel_(id);
   var folder = jobFolderOf_(lbl);
-  var kind = photoKind_(lbl.tab, lbl.jsCount, index);
+  var kind = photoKind_(lbl.kindTab || lbl.tab, lbl.jsCount, index);
   var pId = savePhotoTo_(folder, fullB64, fileLabel_(kind, lbl.customer));
   var tId = thumbB64 ? savePhotoTo_(folder, thumbB64, fileLabel_(kind + ' (thumb)', lbl.customer)) : '';
 
@@ -594,7 +615,7 @@ function editJob(id, changes, pin) {
   var editJs = changes.jsCount ? Number(changes.jsCount) : 0;
   var newIds = [], newThumbIds = [];
   for (var i = 0; i < spec.length; i++) {
-    var kind = photoKind_(lbl.tab, editJs, i);
+    var kind = photoKind_(lbl.kindTab || lbl.tab, editJs, i);
     newIds.push(spec[i].b64 ? savePhotoTo_(folder, spec[i].b64, fileLabel_(kind, editCustomer)) : null);
     newThumbIds.push(spec[i].b64 && spec[i].thumb ? savePhotoTo_(folder, spec[i].thumb, fileLabel_(kind + ' (thumb)', editCustomer)) : null);
   }
@@ -666,6 +687,22 @@ function editJob(id, changes, pin) {
       if (vals[1] === 'want' && vals[36]) {
         var drow3 = findRow_(sh, vals[36]);
         if (drow3 > 0) sh.getRange(drow3, 39).setValue(editType);
+      }
+    }
+
+    // 🧪 test-print details — on a Test job or a check bound for Test; a check
+    // that already pushed its Test job corrects that job too
+    if (vals[1] === 'test' || (vals[1] === 'want' && vals[18] === 'test')) {
+      var tChanged = false;
+      if (changes.telegram !== undefined) { vals[41] = yesNo_(changes.telegram); tChanged = true; }
+      if (changes.testKind !== undefined) { vals[42] = testKind_(changes.testKind); tChanged = true; }
+      if (changes.pic !== undefined) { vals[43] = pic_(changes.pic); tChanged = true; }
+      if (tChanged) {
+        sh.getRange(row, 42, 1, 3).setValues([[vals[41], vals[42], vals[43]]]);
+        if (vals[1] === 'want' && vals[21]) {
+          var trow = findRow_(sh, vals[21]);
+          if (trow > 0) sh.getRange(trow, 42, 1, 3).setValues([[vals[41], vals[42], vals[43]]]);
+        }
       }
     }
 
@@ -1172,7 +1209,9 @@ function updateStatus(id, status, proofBase64, proofThumbBase64, pin) {
         var pid = Utilities.getUuid();
         // the 📄 Jobsheet | 🏷️ Waybill split prepared on the Checking post
         // rides along, so the parcel lands on Postage already split
-        var pushJs = (vals[18] === 'postage') ? (Number(vals[15]) || 0) : 0;
+        // (same for a Test print: 📄 Jobsheet | 🖨️ Printed)
+        var pushJs = (vals[18] === 'postage' || vals[18] === 'test') ? (Number(vals[15]) || 0) : 0;
+        var toTest = vals[18] === 'test';
         var prow = [
           pid, vals[18], vals[19] || '', vals[3],
           vals[4], 'pending',
@@ -1182,7 +1221,8 @@ function updateStatus(id, status, proofBase64, proofThumbBase64, pin) {
           '', '', '', '',
           '', '', '', '', '',
           '', '', '', '', '', '', '', '',
-          '', '', vals[37] || ''
+          '', '', vals[37] || '', '', '', '',
+          toTest ? yesNo_(vals[41]) : '', toTest ? testKind_(vals[42]) : '', toTest ? (vals[43] || '') : ''
         ];
         sh.appendRow(prow);
         sh.getRange(row, 22).setValue(pid);

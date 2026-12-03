@@ -149,11 +149,14 @@
         dueAt: p.dueAt || '', pinnedAt: '', jsCount: p.jsCount || 0,
         customer: (p.customer || '').trim() || 'Unassigned',
         folderId: 'fold-' + (uid),
-        nextTab: (p.tab === 'want' && (p.nextTab === 'delivery' || p.nextTab === 'postage')) ? p.nextTab : '',
+        nextTab: (p.tab === 'want' && (p.nextTab === 'delivery' || p.nextTab === 'postage' || p.nextTab === 'test')) ? p.nextTab : '',
         nextCategory: p.nextCategory || '', nextDueAt: p.nextDueAt || '', nextJobId: '',
         alsoDefect: p.tab === 'want' && !!p.alsoDefect, defectJobId: '',
         defectType: (p.tab === 'defect' || (p.tab === 'want' && !!p.alsoDefect)) &&
           (p.defectType === 'designer' || p.defectType === 'production') ? p.defectType : '',
+        telegram: isTestP(p) && (p.telegram === 'yes' || p.telegram === 'no') ? p.telegram : '',
+        testKind: isTestP(p) && (p.testKind === 'sewing' || p.testKind === 'picture') ? p.testKind : '',
+        pic: isTestP(p) ? String(p.pic || '').replace(/\s+/g, ' ').trim().slice(0, 40) : '',
         problem: '', problemAt: '', printedAt: '', printPhotoId: '', printThumbId: '',
         deliveredAt: '', deliveredPhotoId: '', deliveredThumbId: '', problemNote: '', deliveredVia: '', deliveredBy: '', sentAt: '', probLog: []
       };
@@ -245,6 +248,13 @@
       if (!ch.photos.length) throw new Error('Photo required');
       j.note = ch.note || ''; j.category = ch.category || '';
       if (ch.jobName !== undefined) j.jobName = String(ch.jobName || '').trim().slice(0, 80);
+      if (j.tab === 'test' || (j.tab === 'want' && j.nextTab === 'test')) {
+        if (ch.telegram !== undefined) j.telegram = (ch.telegram === 'yes' || ch.telegram === 'no') ? ch.telegram : '';
+        if (ch.testKind !== undefined) j.testKind = (ch.testKind === 'sewing' || ch.testKind === 'picture') ? ch.testKind : '';
+        if (ch.pic !== undefined) j.pic = String(ch.pic || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+        var tj2 = j.tab === 'want' && j.nextJobId && db.jobs.find(function (x) { return x.id === j.nextJobId; });
+        if (tj2) { tj2.telegram = j.telegram; tj2.testKind = j.testKind; tj2.pic = j.pic; }
+      }
       if (ch.defectType !== undefined && (j.tab === 'defect' || j.alsoDefect)) {
         j.defectType = (ch.defectType === 'designer' || ch.defectType === 'production') ? ch.defectType : '';
         var dj2 = j.tab === 'want' && j.defectJobId && db.jobs.find(function (x) { return x.id === j.defectJobId; });
@@ -657,8 +667,10 @@
           status: 'pending', createdAt: Date.now(), doneAt: '', proofPhotoId: '', proofThumbId: '',
           // the 📄 Jobsheet | 🏷️ Waybill split prepared on the check rides along
           dueAt: j.nextDueAt || '', pinnedAt: '',
-          jsCount: j.nextTab === 'postage' ? (Number(j.jsCount) || 0) : 0,
+          jsCount: (j.nextTab === 'postage' || j.nextTab === 'test') ? (Number(j.jsCount) || 0) : 0,
           customer: j.customer, folderId: j.folderId, fromCheck: true,
+          telegram: j.nextTab === 'test' ? (j.telegram || '') : '', testKind: j.nextTab === 'test' ? (j.testKind || '') : '',
+          pic: j.nextTab === 'test' ? (j.pic || '') : '',
           nextTab: '', nextCategory: '', nextDueAt: '', nextJobId: ''
         };
         db.jobs.push(pj);
@@ -672,6 +684,7 @@
     }
   };
 
+  function isTestP(p) { return p.tab === 'test' || (p.tab === 'want' && p.nextTab === 'test'); }
   window.__mockdb = db;
   window.__mockapi = api;
   window.__mockcalls = [];

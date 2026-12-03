@@ -1756,6 +1756,79 @@ console.log('\n== 🧪 TEST tab: test prints with a full-quality proof ==');
   check(ctx.getAllData().jobs.test.find(j => j.id === old.id).proofOrigId === '', 'a 40-column row reads back with no full-quality copy');
 }
 
+console.log('\n== 🧪 Checking → Test, Printed photos, Telegram / Sewing-Picture / person in charge ==');
+{
+  const { ctx, sheetData, files } = makeEnv();
+  // posted straight on the Test page: 1 jobsheet + 2 printed photos
+  const t = ctx.addJob({ tab: 'test', category: '', note: 'front only', customer: 'SN', photos: [B64, B64, B64], thumbs: [B64, B64, B64],
+    jsCount: 1, telegram: 'yes', testKind: 'sewing', pic: '  Zhi   Hoe  ' });
+  check(t.telegram === 'yes' && t.testKind === 'sewing' && t.pic === 'Zhi Hoe', 'a Test post keeps Telegram / Sewing-Picture / person in charge (name tidied)');
+  const back = ctx.getAllData().jobs.test[0];
+  check(back.telegram === 'yes' && back.testKind === 'sewing' && back.pic === 'Zhi Hoe' && back.jsCount === 1 && back.photoIds.length === 3,
+    'read back from the sheet, with the Jobsheet | Printed split');
+  const r0 = sheetData.find(r => r[0] === t.id);
+  check(r0[41] === 'yes' && r0[42] === 'sewing' && r0[43] === 'Zhi Hoe', 'stored in columns 42-44 (telegram, testKind, pic)');
+  check(files[t.photoIds[0]].blob.name.indexOf('Jobsheet 1') >= 0 && files[t.photoIds[1]].blob.name.indexOf('Printed 1') >= 0 &&
+    files[t.photoIds[2]].blob.name.indexOf('Printed 2') >= 0, 'Drive files are named Jobsheet 1 / Printed 1 / Printed 2');
+  const junk = ctx.addJob({ tab: 'test', category: '', note: 'junk', photos: [B64], thumbs: [B64], jsCount: 1, telegram: 'maybe', testKind: 'x', pic: 'p'.repeat(90) });
+  check(junk.telegram === '' && junk.testKind === '' && junk.pic.length === 40, 'made-up values are dropped, a long name is cut to 40');
+  const other = ctx.addJob({ tab: 'postage', category: '', note: 'p', photos: [B64, B64], thumbs: [B64, B64], jsCount: 1, telegram: 'yes', testKind: 'sewing', pic: 'X' });
+  check(other.telegram === '' && other.testKind === '' && other.pic === '', 'the fields mean nothing on other boards');
+
+  // Checking → Test
+  const c = ctx.addJob({ tab: 'want', category: '', note: 'check then test', jobName: 'POLO 3', customer: 'Aina', photos: [B64, B64], thumbs: [B64, B64],
+    jsCount: 1, nextTab: 'test', nextDueAt: 1900000000000, telegram: 'no', testKind: 'picture', pic: 'Bob' });
+  check(c.nextTab === 'test' && c.telegram === 'no' && c.testKind === 'picture' && c.pic === 'Bob', 'a Checking post can be sent on to Test, carrying the details');
+  check(files[c.photoIds[1]].blob.name.indexOf('Printed 1') >= 0, 'its second photo group is filed as Printed (not Waybill)');
+  check(ctx.getAllData().jobs.test.length === 2, 'nothing on the Test board before the swipe');
+  check(ctx.updateStatus(c.id, 'notseen', null, null, null).pushed === null, '❌ Not Seen pushes nothing');
+  const g = ctx.updateStatus(c.id, 'got', null, null, null);
+  const pj = g.pushed;
+  check(!!pj && pj.tab === 'test' && pj.status === 'pending' && pj.fromCheck === true, '❤️ Got It → the job lands on the Test board (passed check)');
+  check(pj.customer === 'Aina' && pj.jobName === 'POLO 3' && pj.note === 'check then test' && pj.dueAt === 1900000000000, 'customer, job name, instruction and Ready-by come along');
+  check(pj.telegram === 'no' && pj.testKind === 'picture' && pj.pic === 'Bob', '…and so do Telegram / Sewing-Picture / person in charge');
+  check(pj.jsCount === 1 && pj.photoIds.length === 2, 'the Jobsheet | Printed split rides along');
+  check(ctx.getAllData().jobs.test.some(j => j.id === pj.id) && ctx.getAllData().counts.test === 3, 'it is on the Test board with a badge');
+  check(ctx.updateStatus(c.id, 'got', null, null, null).pushed === null, 'a repeated swipe does not push twice');
+  // a printed photo that lands after the swipe still reaches the Test job
+  ctx.addPhotoToJob(c.id, 2, B64, B64);
+  check(ctx.getAllData().jobs.test.find(j => j.id === pj.id).photoIds.length === 3, 'a late Printed photo reaches the pushed Test job');
+  check(files[ctx.getAllData().jobs.test.find(j => j.id === pj.id).photoIds[2]].blob.name.indexOf('Printed 2') >= 0, '…and is filed as Printed 2');
+  // also Defect + Test together
+  const both = ctx.addJob({ tab: 'want', category: '', note: 'both', customer: 'SN', photos: [B64], thumbs: [B64], jsCount: 1,
+    nextTab: 'test', alsoDefect: true, defectType: 'designer', telegram: 'yes', testKind: 'sewing' });
+  const gb = ctx.updateStatus(both.id, 'got', null, null, null);
+  check(gb.pushed.tab === 'test' && gb.pushedDefect.tab === 'defect' && gb.pushedDefect.alsoTab === 'test' && gb.pushedDefect.telegram === '',
+    'Test + Defect together works (the Defect job carries no test details)');
+
+  // ✏️ edit
+  const ph = id => ctx.getAllData().jobs.test.concat(ctx.getAllData().jobs.want).find(j => j.id === id).photoIds.map(x => ({ id: x }));
+  const e1 = ctx.editJob(t.id, { note: 'front only', category: '', photos: ph(t.id), jsCount: 1, telegram: 'no', testKind: 'picture', pic: 'Mei' }, PIN);
+  check(e1.telegram === 'no' && e1.testKind === 'picture' && e1.pic === 'Mei', 'Edit changes all three');
+  const e2 = ctx.editJob(t.id, { note: 'note only', category: '', photos: ph(t.id), jsCount: 1 }, PIN);
+  check(e2.telegram === 'no' && e2.testKind === 'picture' && e2.pic === 'Mei', 'an edit that does not mention them keeps them');
+  const e3 = ctx.editJob(t.id, { note: 'note only', category: '', photos: ph(t.id), jsCount: 1, pic: '' }, PIN);
+  check(e3.pic === '' && e3.telegram === 'no', 'the person in charge can be cleared');
+  // editing the CHECK after it pushed corrects the Test job too
+  ctx.editJob(c.id, { note: 'check then test', category: '', photos: ph(c.id), jsCount: 1, telegram: 'yes', testKind: 'sewing', pic: 'Ali' }, PIN);
+  const pj2 = ctx.getAllData().jobs.test.find(j => j.id === pj.id);
+  check(pj2.telegram === 'yes' && pj2.testKind === 'sewing' && pj2.pic === 'Ali', 'editing the check corrects the Test job it already pushed');
+  const e5 = ctx.editJob(other.id, { note: 'p', category: '', photos: ctx.getAllData().jobs.postage.find(j => j.id === other.id).photoIds.map(x => ({ id: x })), jsCount: 1, telegram: 'yes' }, PIN);
+  check(e5.telegram === '', 'Edit cannot put test details on another board');
+
+  // undo the swipe pulls the Test job back
+  const c2 = ctx.addJob({ tab: 'want', category: '', note: 'undo me', customer: 'SN', photos: [B64], thumbs: [B64], jsCount: 1, nextTab: 'test', telegram: 'no', testKind: 'picture' });
+  const g2 = ctx.updateStatus(c2.id, 'got', null, null, null);
+  const u = ctx.undoSwipe(c2.id);
+  check(u.pulledBack === g2.pushed.id && !ctx.getAllData().jobs.test.some(j => j.id === g2.pushed.id), 'Undo swipe removes the Test job it pushed');
+
+  // rows written by the previous version (41 columns) still read
+  const old = ctx.addJob({ tab: 'test', category: '', note: 'old row', photos: [B64], thumbs: [B64] });
+  sheetData.find(r => r[0] === old.id).length = 41;
+  const oj = ctx.getAllData().jobs.test.find(j => j.id === old.id);
+  check(oj.telegram === '' && oj.testKind === '' && oj.pic === '', 'a 41-column row reads back with the details empty');
+}
+
 console.log('\n================================');
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

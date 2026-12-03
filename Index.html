@@ -240,6 +240,21 @@
     border: 1.5px solid #93c5fd;
   }
   .orig-link.wait { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+  /* 🧪 test-print details */
+  .chip.tg-yes { background: #dbeafe; color: #1e3a8a; }
+  .chip.tg-no  { background: #f1f5f9; color: #64748b; }
+  .chip.tkind  { background: #fae8ff; color: #86198f; }
+  .chip.pic    { background: #ecfccb; color: #3f6212; }
+  /* the three test chips sit side by side (cards stack their chips otherwise) */
+  .chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .chip-row .chip { margin-bottom: 0; }
+  .tg-line {
+    margin-top: 8px; padding: 9px 12px; border-radius: 12px; font-size: 13.5px; font-weight: 800;
+    background: #dbeafe; color: #1e3a8a; border: 1.5px solid #93c5fd;
+  }
+  .deftype-row.slim .deftype-btn { padding: 10px 6px; font-size: 14.5px; }
+  .deftype-btn.active[data-tg="yes"], .deftype-btn.active[data-tkind] { background: #dbeafe; border-color: #2563eb; color: #1e3a8a; }
+  .deftype-btn.active[data-tg="no"] { background: #e2e8f0; border-color: #64748b; color: #1e293b; }
   .deftype-row { display: flex; gap: 8px; margin: 2px 0 10px; }
   .deftype-btn {
     flex: 1; min-width: 0; border: 2px solid #d3dcc3; background: #fff; color: #4b5142;
@@ -1138,6 +1153,7 @@
         <button type="button" class="agent-chip active" data-next="">Nothing</button>
         <button type="button" class="agent-chip" data-next="delivery">🚚 Delivery</button>
         <button type="button" class="agent-chip" data-next="postage">📦 Postage</button>
+        <button type="button" class="agent-chip" data-next="test">🧪 Test</button>
       </div>
       <div class="agent-chips" id="next-cats" style="display:none">
         <button type="button" class="agent-chip" data-ncat="lalamove">🛵 Lalamove</button>
@@ -1158,6 +1174,24 @@
         <button type="button" class="deftype-btn" data-dtype="designer"><span class="big">🎨</span>Designer defect</button>
         <button type="button" class="deftype-btn" data-dtype="production"><span class="big">🏭</span>Production defect</button>
       </div>
+    </div>
+
+    <!-- 🧪 A Test print (posted on the Test page, or a check that goes to Test):
+         what the factory must do with it, and who looks after the customer -->
+    <div id="test-wrap" style="display:none">
+      <label>📨 Upload to Telegram?</label>
+      <div class="deftype-row slim" id="tg-row">
+        <button type="button" class="deftype-btn" data-tg="yes">✅ Yes</button>
+        <button type="button" class="deftype-btn" data-tg="no">🚫 No</button>
+      </div>
+      <label>🧪 Sewing or Picture?</label>
+      <div class="deftype-row slim" id="tkind-row">
+        <button type="button" class="deftype-btn" data-tkind="sewing">🧵 Sewing</button>
+        <button type="button" class="deftype-btn" data-tkind="picture">📷 Picture</button>
+      </div>
+      <label>🧑‍💼 Person in charge <span style="font-weight:600;color:var(--muted);font-size:12px">— who looks after this customer (optional)</span></label>
+      <input type="text" id="upload-pic" maxlength="40" list="pic-list" placeholder="Example: Zhi Hoe" autocomplete="off">
+      <datalist id="pic-list"></datalist>
     </div>
 
     <div id="generic-photos">
@@ -2694,7 +2728,7 @@
     gsFire('undoSwipe', [ls.id], function (res) {
       // pipeline pull-back: the wrong ❤️ had already pushed a job — remove it
       if (res && (res.pulledBack || res.pulledBackDefect)) {
-        ['delivery', 'postage', 'defect'].forEach(function (tb) {
+        ['delivery', 'postage', 'defect', 'test'].forEach(function (tb) {
           state.jobs[tb] = state.jobs[tb].filter(function (x) {
             return x.id !== res.pulledBack && x.id !== res.pulledBackDefect;
           });
@@ -2769,7 +2803,7 @@
             (esc(j.note) || (j.jobName ? '' : 'Jobsheet')) +
             (multi ? ' · ' + j.photoIds.length + ' 📷' : '') +
             ((j.nextTab || j.alsoDefect) ? ' · →' +
-              (j.nextTab ? (j.nextTab === 'delivery' ? '🚚' : '📦') : '') +
+              (j.nextTab ? (j.nextTab === 'delivery' ? '🚚' : j.nextTab === 'test' ? '🧪' : '📦') : '') +
               (j.alsoDefect ? '🚨' + (j.defectType === 'designer' ? '🎨' : j.defectType === 'production' ? '🏭' : '') : '') +
               ' after ✅' : '') +
             ' · ' + timeAgo(j.createdAt) + ' · ' + pending.length + ' left</div>' +
@@ -2800,7 +2834,7 @@
         off the board (cleared / hidden / deleted). */
     function pushedState_(j) {
       if (!j.nextJobId) return j.defectJobId ? ' · ➡️ sent to Defect' : '';
-      var base = j.nextTab === 'delivery' ? 'Delivery' : 'Postage';
+      var base = j.nextTab === 'delivery' ? 'Delivery' : j.nextTab === 'test' ? 'Test' : 'Postage';
       var p = findJobAll(j.nextJobId);
       var s;
       if (!p) {
@@ -2809,6 +2843,7 @@
         s = ' · ➡️ went by 🚌 Bus — now on Delivery' + (p.deliveredAt ? ' · ✔ Delivered' : '');
       } else {
         var st = p.status !== 'done' ? '⏳ To Do'
+          : p.tab === 'test' ? '✅ Printed'
           : (p.tab === 'postage'
             ? (p.sentAt ? '✔ Sent to J&T' : '✅ Done — ready for J&T')
             : (p.deliveredAt ? '✔ Delivered' : '✅ Done — not delivered yet'));
@@ -2822,6 +2857,7 @@
         '<div class="body">' +
         ((j.customer && j.customer !== 'Unassigned') ? '<span class="chip cust">👤 ' + esc(j.customer) + '</span> ' : '') +
         (j.alsoDefect ? defTypeChip_(j) : '') +
+        (j.nextTab === 'test' ? testChipRow_(j) : '') +
         (j.jobName ? '<div class="note" style="font-size:15px;font-weight:800">🏷️ ' + esc(j.jobName) + '</div>' : '') +
         (j.note ? '<div class="note" style="font-size:15px">📄 ' + esc(j.note) + '</div>' : '') +
         '<div class="meta">' + (isGot ? '❤️ Got it · ' : '❌ Swiped · ') + timeAgo(j.doneAt) +
@@ -3149,6 +3185,8 @@
   /** Postage: how many of the job's photos are Jobsheet pages (rest = Waybill). */
   function jsCountOf(j) {
     var n = Number(j.jsCount || 0);
+    // a Test print posted before the Printed group existed: every photo is a jobsheet page
+    if (n <= 0 && j.tab === 'test') return j.photoIds.length;
     // a real split is TRUSTED as posted — including "every photo is a
     // jobsheet", which is what a Checking job pushed to Postage looks like
     // before its J&T sticker has been added
@@ -3195,6 +3233,13 @@
   function pairHtml(j) {
     var n = jsCountOf(j);
     var isDef = j.tab === 'defect';
+    if (j.tab === 'test') { // 🧪 Jobsheet | Printed — the printed side is optional
+      return '<div class="photo-pair">' +
+        miniCarousel(j, 0, n, '📄 Jobsheet', 'jobsheet') +
+        miniCarousel(j, n, j.photoIds.length, '🖨️ Printed', 'printed photo',
+          j.status === 'done' ? 'see the proof below' : '📸 take it when printed') +
+        '</div>';
+    }
     // several photos under Jobsheet and NONE under Waybill — the sticker
     // was most likely filed as a jobsheet page; say how to fix it
     var misfiled = !isDef && n >= j.photoIds.length && j.photoIds.length >= 2;
@@ -3228,8 +3273,8 @@
     } else {
       // a posted split (jsCount) keeps the pair even with ONE photo, so a
       // parcel still waiting for its sticker shows the empty waybill side
-      media = ((j.tab === 'postage' || j.tab === 'defect') &&
-               (j.photoIds.length >= 2 || Number(j.jsCount || 0) > 0))
+      media = (j.tab === 'test' || ((j.tab === 'postage' || j.tab === 'defect') &&
+               (j.photoIds.length >= 2 || Number(j.jsCount || 0) > 0)))
         ? pairHtml(j) : carouselHtml(j);
     }
     // out the door — delivered (any way) or given to J&T: stamp a big green
@@ -3245,6 +3290,7 @@
     var lost = j.uploading ? 0 : j.photoIds.filter(function (id) { return !id; }).length;
     if (j.customer && j.customer !== 'Unassigned') html += '<span class="chip cust">👤 ' + esc(j.customer) + '</span> ';
     if (j.tab === 'defect') html += defTypeChip_(j); // whose defect — decides if it counts this month
+    if (j.tab === 'test') html += testChipRow_(j);
     // MAX 2 CHIPS: customer + the single most important status — the rest
     // of the story moves into the meta line below the note
     var statusChip = '';
@@ -3266,6 +3312,8 @@
     html += statusChip;
     if (j.jobName) html += '<div class="note" style="font-weight:800">🏷️ ' + esc(j.jobName) + '</div>';
     if (j.note) html += '<div class="note">📢 ' + esc(j.note) + '</div>';
+    // 📨 the instruction the worker must not miss
+    if (j.tab === 'test' && j.telegram === 'yes') html += '<div class="tg-line">📨 ALSO upload the printed photo to Telegram</div>';
     html += '<div class="meta">Posted ' + timeAgo(j.createdAt) +
       (j.category && statusChip.indexOf('chip ' + j.category) < 0 ? ' · ' + CAT_LABEL[j.category] : '') +
       (j.fromCheck ? ' · ✅ passed check' : '') +
@@ -3426,7 +3474,7 @@
           state.jobs[res.pushed.tab].unshift(res.pushed);
           saveJobsCache(res.pushed.tab);
           if (cj) cj.nextJobId = res.pushed.id;
-          where.push(res.pushed.tab === 'delivery' ? 'Delivery' : 'Postage');
+          where.push(res.pushed.tab === 'delivery' ? 'Delivery' : res.pushed.tab === 'test' ? 'Test' : 'Postage');
         }
         if (res.pushedDefect) {
           state.jobs.defect.unshift(res.pushedDefect);
@@ -3632,6 +3680,7 @@
     // the same "🕒 Ready by …" / "⏰ … min left" / "🚨 LATE" chip as the phone boards
     if (j.status === 'pending') chips += ' ' + dueChip(j);
     if (j.tab === 'defect') chips += ' ' + defTypeChip_(j);
+    if (j.tab === 'test') chips += ' ' + testChips_(j);
     if (pvProb_(j)) chips += '<span class="chip old">🚨 PROBLEM</span>';
     if (j.problem === 'printed') chips += '<span class="chip passed">✅ SOLVED</span>';
     var when = j.status === 'pending' ? timeAgo(j.createdAt) : timeAgo(j.doneAt || j.createdAt);
@@ -3832,6 +3881,7 @@
     if (j.customer && j.customer !== 'Unassigned') html += '<span class="chip cust">👤 ' + esc(j.customer) + '</span> ';
     if (j.category) html += '<span class="chip ' + j.category + '">' + (CAT_LABEL[j.category] || j.category) + '</span> ';
     if (j.tab === 'defect' || j.alsoDefect) html += defTypeChip_(j);
+    if (j.tab === 'test' || j.nextTab === 'test') html += testChips_(j);
     if (j.status === 'pending') html += dueChip(j);
     html += '</div>';
     if (j.jobName) html += '<div class="note" style="margin-top:6px;font-weight:800">🏷️ ' + esc(j.jobName) + '</div>';
@@ -4781,8 +4831,13 @@
    * snapped up front and carried forward with the job.
    */
   function isPairMode() {
-    return state.tab === 'postage' || state.tab === 'defect' ||
-      (state.tab === 'want' && state.upload.nextTab === 'postage');
+    return state.tab === 'postage' || state.tab === 'defect' || state.tab === 'test' ||
+      (state.tab === 'want' && (state.upload.nextTab === 'postage' || state.upload.nextTab === 'test'));
+  }
+  /** This post is (or becomes, after ❤️) a 🧪 Test print. */
+  function uploadIsTest_() {
+    if (state.stickerMode) return false;
+    return state.tab === 'test' || (state.tab === 'want' && state.upload.nextTab === 'test');
   }
 
   /** Show ONE photo list or the Jobsheet | Waybill pair, and label the
@@ -4795,11 +4850,13 @@
     document.getElementById('postage-groups').style.display = pair ? 'block' : 'none';
     document.getElementById('wb-label').textContent =
       state.tab === 'defect' ? '🚨 Defect photos'
+        : uploadIsTest_() ? '🖨️ Printed photos — optional'
         : state.stickerMode ? '🏷️ Waybill — snap the sticker 📸'
         : toPostage ? '🏷️ Waybill photos (J&T) — optional, can be added later'
         : '🏷️ Waybill photos (J&T)';
     document.getElementById('wb-add-btn').textContent =
       state.tab === 'defect' ? '📷 Add Defect Photo(s)'
+        : uploadIsTest_() ? '📷 Add Printed Photo(s)'
         : state.stickerMode ? '📷 Snap the Sticker' : '📷 Add Waybill Photo(s)';
   }
 
@@ -4832,6 +4889,13 @@
       (state.tab === 'delivery' || state.tab === 'postage' || state.tab === 'test' || (isWant && nt)) ? 'block' : 'none';
     if (state.tab !== 'want' || goes) renderAgentChips();
     document.getElementById('deftype-wrap').style.display = needDefType_() ? 'block' : 'none';
+    document.getElementById('test-wrap').style.display = uploadIsTest_() ? 'block' : 'none';
+    document.getElementById('tg-row').querySelectorAll('button').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-tg') === (state.upload.telegram || ''));
+    });
+    document.getElementById('tkind-row').querySelectorAll('button').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-tkind') === (state.upload.testKind || ''));
+    });
     document.getElementById('deftype-row').querySelectorAll('button').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-dtype') === (state.upload.defectType || ''));
     });
@@ -4858,6 +4922,7 @@
     var nt = state.tab === 'want' ? (state.upload.nextTab || '') : '';
     var also = state.tab === 'want' && state.upload.alsoDefect ? ' + 🚨 Defect' : '';
     if (nt === 'postage') return '📤 Post → 📦 Postage' + also;
+    if (nt === 'test') return '📤 Post → 🧪 Test' + also;
     if (nt === 'delivery') return '📤 Post → 🚚 Delivery' + also;
     if (also) return '📤 Post → 🚨 Defect';
     return '📤 Post';
@@ -4878,6 +4943,40 @@
     this.querySelectorAll('button').forEach(function (x) { x.classList.remove('active'); });
     b.classList.add('active');
   });
+  document.getElementById('tg-row').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    state.upload.telegram = b.getAttribute('data-tg');
+    this.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === b); });
+  });
+  document.getElementById('tkind-row').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    state.upload.testKind = b.getAttribute('data-tkind');
+    this.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === b); });
+  });
+  /** 🧑‍💼 names already used as Person in charge — offered as suggestions. */
+  function fillPicList_() {
+    var seen = {}, h = '';
+    ['test', 'want'].forEach(function (tb) {
+      state.jobs[tb].forEach(function (j) {
+        if (j.pic && !seen[j.pic.toLowerCase()]) { seen[j.pic.toLowerCase()] = 1; h += '<option value="' + esc(j.pic) + '">'; }
+      });
+    });
+    document.getElementById('pic-list').innerHTML = h;
+  }
+  /** 🧪 chips for a Test print: Telegram yes/no · Sewing/Picture · person in charge. */
+  function testChips_(j) {
+    var h = '';
+    if (j.telegram === 'yes') h += '<span class="chip tg-yes">📨 Telegram: YES</span> ';
+    else if (j.telegram === 'no') h += '<span class="chip tg-no">📨 Telegram: no</span> ';
+    if (j.testKind === 'sewing') h += '<span class="chip tkind">🧵 Sewing</span> ';
+    else if (j.testKind === 'picture') h += '<span class="chip tkind">📷 Picture</span> ';
+    if (j.pic) h += '<span class="chip pic">🧑‍💼 ' + esc(j.pic) + '</span> ';
+    return h;
+  }
+  function testChipRow_(j) {
+    var h = testChips_(j);
+    return h ? '<div class="chip-row">' + h + '</div>' : '';
+  }
   document.getElementById('deftype-row').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
     state.upload.defectType = b.getAttribute('data-dtype');
@@ -4904,7 +5003,10 @@
     state.upload = { photos: [], js: [], wb: [], cat: job ? (job.category || '') : '',
       nextTab: job ? (job.nextTab || '') : '', nextCat: job ? (job.nextCategory || '') : '',
       alsoDefect: job ? !!job.alsoDefect : false,
-      defectType: job ? (job.defectType || '') : '' };
+      defectType: job ? (job.defectType || '') : '',
+      telegram: job ? (job.telegram || '') : '', testKind: job ? (job.testKind || '') : '' };
+    document.getElementById('upload-pic').value = job ? (job.pic || '') : '';
+    fillPicList_();
     document.getElementById('next-chips').querySelectorAll('button').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-next') === state.upload.nextTab);
     });
@@ -5028,7 +5130,7 @@
           : '') +
         // uploaded to the wrong group? one tap moves it to the other one
         (g === 'js' ? '<button class="thumb-move" onclick="transferPhoto(\'js\',' + i + ')">' +
-          (state.tab === 'defect' ? '⬇️ To Defect' : '⬇️ To Waybill') + '</button>' : '') +
+          (state.tab === 'defect' ? '⬇️ To Defect' : uploadIsTest_() ? '⬇️ To Printed' : '⬇️ To Waybill') + '</button>' : '') +
         (g === 'wb' ? '<button class="thumb-move" onclick="transferPhoto(\'wb\',' + i + ')">⬆️ To Jobsheet</button>' : '') +
         '</div>';
     });
@@ -5047,7 +5149,7 @@
     p.g = g === 'js' ? 'wb' : 'js';
     to.push(p);
     renderAllThumbs();
-    toast(g === 'js' ? (state.tab === 'defect' ? '🚨 Moved to Defect' : '🏷️ Moved to Waybill') : '📄 Moved to Jobsheet');
+    toast(g === 'js' ? (state.tab === 'defect' ? '🚨 Moved to Defect' : uploadIsTest_() ? '🖨️ Moved to Printed' : '🏷️ Moved to Waybill') : '📄 Moved to Jobsheet');
   }
   function renderAllThumbs() {
     if (isPairMode()) { renderThumbsG('js'); renderThumbsG('wb'); }
@@ -5083,7 +5185,7 @@
         grp(g).push({ b64: img.full, thumb: img.thumb, g: g }); // g: which group it was picked for
         remaining--;
         if (remaining === 0) { busy(false); renderAllThumbs(); }
-      });
+      }, (g === 'wb' && uploadIsTest_()) ? PRINTED_Q : null); // 🖨️ printed samples are kept much sharper
     });
   }
 
@@ -5113,6 +5215,16 @@
     if (needType && !defectType && !state.editing) {
       toast('🚨 Choose: 🎨 Designer or 🏭 Production defect');
       document.getElementById('deftype-wrap').scrollIntoView({ block: 'center' });
+      return;
+    }
+    // 🧪 a NEW test print must say: Telegram yes/no, Sewing or Picture
+    var isTestPost = uploadIsTest_();
+    var telegram = isTestPost ? (state.upload.telegram || '') : '';
+    var testKind = isTestPost ? (state.upload.testKind || '') : '';
+    var pic = isTestPost ? document.getElementById('upload-pic').value.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+    if (isTestPost && !state.editing && (!telegram || !testKind)) {
+      toast(!telegram ? '📨 Choose: upload to Telegram — Yes or No' : '🧪 Choose: 🧵 Sewing or 📷 Picture');
+      document.getElementById('test-wrap').scrollIntoView({ block: 'center' });
       return;
     }
     var needName = state.tab !== 'want' || nextTab || alsoDefect;
@@ -5188,7 +5300,7 @@
       // Checking → Postage: the J&T sticker is often not printed yet, so the
       // waybill side stays OPTIONAL here. On the Postage and Defect pages
       // the second group is still compulsory.
-      if (!state.upload.wb.length && state.tab !== 'want') {
+      if (!state.upload.wb.length && state.tab !== 'want' && state.tab !== 'test') { // 🖨️ printed photos are optional
         toast(state.tab === 'defect' ? 'Please add a Defect photo 🚨' : 'Please add a Waybill photo 🏷️');
         return;
       }
@@ -5197,7 +5309,7 @@
       // picked together). Ask, instead of filing the sticker as page 2.
       // post-time question only: an EDIT of an all-jobsheet parcel is a legit
       // state (the card already explains ⬇️ To Waybill) — never re-ask on Save
-      if (state.tab === 'want' && !state.editing && !state.upload.wb.length && state.upload.js.length >= 2 && !state.upload.allJsOk) {
+      if (state.tab === 'want' && nextTab === 'postage' && !state.editing && !state.upload.wb.length && state.upload.js.length >= 2 && !state.upload.allJsOk) {
         askConfirm(state.upload.js.length + ' photos under 📄 Jobsheet, none under 🏷️ Waybill. ' +
           'Is the LAST photo the J&T waybill sticker?',
           '🏷️ Yes — last one is the sticker',
@@ -5257,6 +5369,13 @@
             state.jobs.defect.forEach(function (d) { if (d.id === job.defectJobId) d.defectType = job.defectType || ''; });
             saveJobsCache('defect');
           }
+          // same for a check that already pushed its 🧪 Test job
+          if (job.tab === 'want' && job.nextTab === 'test' && job.nextJobId) {
+            state.jobs.test.forEach(function (t) {
+              if (t.id === job.nextJobId) { t.telegram = job.telegram || ''; t.testKind = job.testKind || ''; t.pic = job.pic || ''; }
+            });
+            saveJobsCache('test');
+          }
           saveJobsCache(editTab);
           busy(false); closeUpload(); renderAll(); updateBadgeLocal();
           toast('💾 Saved!');
@@ -5270,6 +5389,9 @@
           note: note,
           jobName: jobName,
           defectType: needType ? defectType : undefined,
+          telegram: isTestPost ? telegram : undefined,
+          testKind: isTestPost ? testKind : undefined,
+          pic: isTestPost ? pic : undefined,
           category: state.tab === 'delivery' ? state.upload.cat : (state.editing.category || ''),
           dueAt: dueMs,
           jsCount: jsCount,
@@ -5302,7 +5424,8 @@
       dueAt: isWant ? '' : dueMs, jsCount: jsCount, customer: customer || 'Unassigned',
       nextTab: nextTab, nextCategory: nextTab === 'delivery' ? state.upload.nextCat : '',
       nextDueAt: nextTab ? dueMs : '', nextJobId: '',
-      alsoDefect: alsoDefect, defectJobId: '', defectType: defectType, uploading: true
+      alsoDefect: alsoDefect, defectJobId: '', defectType: defectType,
+      telegram: telegram, testKind: testKind, pic: pic, uploading: true
     };
     state.jobs[postTab].unshift(tempJob);
     inflightJobs.push(tempJob);
@@ -5337,7 +5460,8 @@
       nextCategory: nextTab === 'delivery' ? state.upload.nextCat : '',
       nextDueAt: nextTab ? dueMs : '',
       alsoDefect: alsoDefect,
-      defectType: defectType
+      defectType: defectType,
+      telegram: telegram, testKind: testKind, pic: pic
     }] };
     var photoRecs = [];
     for (var pi = 1; pi < fulls.length; pi++) {
@@ -5617,7 +5741,10 @@
 
   // ------------------------------------------------------------ image compression
   /** Produces BOTH sizes in one pass: full (1100px, for zoom) + thumb (480px, for cards). */
-  function compressImage(file, cb) {
+  // 🖨️ a printed sample is judged by eye, so it is stored far sharper than a
+  // jobsheet or waybill (2400px, light compression instead of 1100px)
+  var PRINTED_Q = { max: 2400, q: 0.9 };
+  function compressImage(file, cb, opt) {
     var reader = new FileReader();
     reader.onload = function (e) {
       var img = new Image();
@@ -5636,7 +5763,7 @@
         // full 1100px q0.75 keeps waybill text readable when zoomed;
         // thumbs at q0.60 — cards only need recognition, not detail, and
         // the lighter files make lists load noticeably faster
-        cb({ full: scale(1100, 0.75), thumb: scale(480, 0.6) });
+        cb({ full: scale(opt ? opt.max : 1100, opt ? opt.q : 0.75), thumb: scale(480, 0.6) });
       };
       img.src = e.target.result;
     };

@@ -2860,24 +2860,72 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   check(await page.locator('#page-test').isVisible() && !await page.locator('#page-defect').isVisible(), 'the Test page opens');
   await page.click('#nav-post'); await sleep(250);
   check((await page.locator('#upload-title').textContent()).indexOf('Test Print') >= 0, "post window titled '🧪 Post Test Print'");
-  check(await page.locator('#generic-photos').isVisible() && !await page.locator('#postage-groups').isVisible() &&
-    (await page.locator('#photos-label').textContent()).indexOf('Jobsheet') >= 0, 'one photo list, labelled Jobsheet photos');
+  check(await page.locator('#postage-groups').isVisible() && !await page.locator('#generic-photos').isVisible() &&
+    (await page.locator('#wb-label').textContent()).indexOf('Printed photos') >= 0 && (await page.locator('#wb-label').textContent()).indexOf('optional') >= 0 &&
+    (await page.locator('#wb-add-btn').textContent()).indexOf('Printed') >= 0, 'two photo groups: 📄 Jobsheet + 🖨️ Printed photos (optional)');
   check(!await page.locator('#deftype-wrap').isVisible() && !await page.locator('#next-wrap').isVisible() && !await page.locator('#upload-cat-wrap').isVisible(),
     'no defect / pipeline / delivery-method questions');
-  await page.setInputFiles('#photos-file', [IMG]); await sleep(700);
+  check(await page.locator('#test-wrap').isVisible() && (await page.locator('#tg-row .deftype-btn').count()) === 2 &&
+    (await page.locator('#tkind-row .deftype-btn').count()) === 2 && await page.locator('#upload-pic').isVisible(),
+    'asks: 📨 Telegram Yes/No · 🧵 Sewing or 📷 Picture · 🧑‍💼 Person in charge');
+  check((await page.locator('#test-wrap .deftype-btn.active').count()) === 0, 'nothing pre-chosen');
+  await page.setInputFiles('#js-file', [IMG]); await sleep(700);
   await page.fill('#upload-customer', 'Tina');
   await page.fill('#upload-jobname', 'TEST JERSEY');
   await openOpts();
   check(await page.locator('#due-wrap').isVisible(), 'a test print can have a Ready-by');
   await page.fill('#upload-note', 'TESTPRINT front only');
+  await page.click('#btn-submit'); await sleep(300);
+  check(await page.locator('#upload-overlay').isVisible() && (await page.locator('#toast').textContent()).indexOf('Telegram') >= 0,
+    'blocked until Telegram Yes/No is chosen');
+  await page.click('#tg-row .deftype-btn[data-tg="no"]'); await sleep(80);
+  await page.click('#tg-row .deftype-btn[data-tg="yes"]'); await sleep(80);
+  check(await page.evaluate(() => Array.from(document.querySelectorAll('#tg-row .deftype-btn.active')).map(b => b.getAttribute('data-tg')).join()) === 'yes',
+    'Yes / No is one choice at a time');
+  await page.click('#btn-submit'); await sleep(300);
+  check(await page.locator('#upload-overlay').isVisible() && (await page.locator('#toast').textContent()).indexOf('Sewing or') >= 0,
+    'blocked until Sewing or Picture is chosen');
+  await page.click('#tkind-row .deftype-btn[data-tkind="sewing"]'); await sleep(80);
+  await page.fill('#upload-pic', 'Zhi Hoe');
   await page.click('#btn-submit'); await sleep(1100);
   check(await page.evaluate(() => {
     const j = window.__mockdb.jobs.find(x => x.note === 'TESTPRINT front only');
-    return !!(j && j.tab === 'test' && j.status === 'pending' && j.customer === 'Tina' && j.jobName === 'TEST JERSEY' && j.photoIds.length === 1);
-  }), 'saved on the Test board, waiting to be printed');
+    return !!(j && j.tab === 'test' && j.status === 'pending' && j.customer === 'Tina' && j.jobName === 'TEST JERSEY' && j.photoIds.length === 1 && j.jsCount === 1);
+  }), 'saved on the Test board with the jobsheet only (printed photos are optional), waiting to be printed');
+  check(await page.evaluate(() => {
+    const j = window.__mockdb.jobs.find(x => x.note === 'TESTPRINT front only');
+    return j.telegram === 'yes' && j.testKind === 'sewing' && j.pic === 'Zhi Hoe';
+  }), 'Telegram YES · Sewing · person in charge saved');
   const tp_tCard = page.locator('#test-list .card').filter({ hasText: 'TESTPRINT front only' });
   check((await tp_tCard.count()) === 1 && (await tp_tCard.locator('.btn.green').textContent()).indexOf('Take Proof Photo') >= 0, 'card shows with "Done! Take Proof Photo"');
   check((await page.locator('#badge-test').textContent()) === '1', 'red badge counts the waiting test print');
+  check((await tp_tCard.locator('.chip.tg-yes').count()) === 1 && (await tp_tCard.locator('.chip.tkind').textContent()).indexOf('Sewing') >= 0 &&
+    (await tp_tCard.locator('.chip.pic').textContent()).indexOf('Zhi Hoe') >= 0, 'card chips: 📨 Telegram: YES · 🧵 Sewing · 🧑‍💼 Zhi Hoe');
+  check((await tp_tCard.locator('.tg-line').count()) === 1, 'card tells the worker: ALSO upload the printed photo to Telegram');
+  check((await tp_tCard.locator('.photo-pair .lbl').nth(1).textContent()).indexOf('Printed') >= 0 &&
+    (await tp_tCard.locator('.lost-photo.waiting').textContent()).indexOf('No printed photo yet') >= 0, 'card shows 📄 Jobsheet | 🖨️ Printed (still empty)');
+  // ✏️ edit: add a printed photo, change the three details
+  const tp_role = await page.evaluate(() => window.__kilang.role);
+  await page.evaluate(() => setRole('admin', '1234')); await sleep(250);
+  await page.evaluate(() => openUpload(window.__mockdb.jobs.find(x => x.note === 'TESTPRINT front only').id)); await sleep(400);
+  check(await page.locator('#test-wrap').isVisible() &&
+    await page.evaluate(() => document.querySelector('#tg-row .deftype-btn.active').getAttribute('data-tg') === 'yes' &&
+      document.querySelector('#tkind-row .deftype-btn.active').getAttribute('data-tkind') === 'sewing' && document.getElementById('upload-pic').value === 'Zhi Hoe'),
+    'Edit opens with the saved Telegram / Sewing / person in charge');
+  check((await page.locator('#pic-list option').count()) >= 1, 'names used before are offered for Person in charge');
+  await page.setInputFiles('#wb-file', [IMG2]); await sleep(700);
+  await page.click('#tg-row .deftype-btn[data-tg="no"]'); await sleep(80);
+  await page.click('#tkind-row .deftype-btn[data-tkind="picture"]'); await sleep(80);
+  await page.fill('#upload-pic', 'Mei');
+  await page.click('#btn-submit'); await sleep(1000);
+  check(await page.evaluate(() => {
+    const j = window.__mockdb.jobs.find(x => x.note === 'TESTPRINT front only');
+    return j.telegram === 'no' && j.testKind === 'picture' && j.pic === 'Mei' && j.photoIds.length === 2 && j.jsCount === 1;
+  }), 'Edit saved: Telegram no · Picture · Mei, and a Printed photo added behind the jobsheet');
+  check((await tp_tCard.locator('.chip.tg-no').count()) === 1 && (await tp_tCard.locator('.tg-line').count()) === 0 &&
+    (await tp_tCard.locator('.chip.tkind').textContent()).indexOf('Picture') >= 0 && (await tp_tCard.locator('.lost-photo.waiting').count()) === 0,
+    'card follows: Telegram no (reminder gone) · 📷 Picture · printed photo showing');
+  await page.evaluate(r => setRole(r, r === 'admin' ? '1234' : ''), tp_role); await sleep(250);
   check((await tp_tCard.locator('.orig-link').count()) === 0, 'no full-quality link before the proof');
   // the proof — a "camera" file far bigger than the app's 1100px copy
   const tp_BIG = path.join(__dirname, 'test-big.png');
@@ -2933,6 +2981,55 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   await page.click('#confirm-yes').catch(() => {}); await sleep(600);
   check(await page.evaluate(id => { const j = window.__mockdb.jobs.find(x => x.id === id); return j.status === 'pending' && !j.proofOrigId; }, tp_tId) &&
     (await tp_tCard.locator('.orig-link').count()) === 0, 'Remove Proof → back to To Do, the full-quality copy goes too');
+  // 🔍 → 🧪 the Checking page can send a jobsheet on to Test
+  console.log('\n-- 🔍 Checking → 🧪 Test (after ❤️) --');
+  await page.click('#nav-want'); await sleep(350);
+  await page.click('#nav-post'); await sleep(250);
+  check((await page.locator('#next-chips button[data-next="test"]').count()) === 1, '"After check send to" offers 🧪 Test');
+  check(!await page.locator('#test-wrap').isVisible(), 'no test questions until Test is chosen');
+  await page.click('#next-chips button[data-next="test"]'); await sleep(250);
+  check(await page.locator('#test-wrap').isVisible() && await page.locator('#postage-groups').isVisible() &&
+    (await page.locator('#wb-label').textContent()).indexOf('Printed photos') >= 0, 'choosing 🧪 Test shows the test questions + Jobsheet | Printed groups');
+  check((await page.locator('#btn-submit').textContent()).indexOf('🧪 Test') >= 0, 'Post button says "Post → 🧪 Test"');
+  await page.click('#next-chips button[data-next="postage"]'); await sleep(200);
+  check(!await page.locator('#test-wrap').isVisible() && (await page.locator('#wb-label').textContent()).indexOf('Waybill') >= 0, 'switching to 📦 Postage puts the Waybill group back');
+  await page.click('#next-chips button[data-next="test"]'); await sleep(200);
+  await page.setInputFiles('#js-file', [IMG, IMG2]); await sleep(900);
+  await page.setInputFiles('#wb-file', [IMG3]); await sleep(700);
+  await page.locator('#agent-chips .agent-chip', { hasText: 'SN' }).first().click();
+  await page.click('#tg-row .deftype-btn[data-tg="yes"]'); await sleep(80);
+  await page.click('#tkind-row .deftype-btn[data-tkind="picture"]'); await sleep(80);
+  await page.fill('#upload-pic', 'Bob');
+  await openOpts();
+  await page.fill('#upload-note', 'TESTPRINT via check');
+  await page.click('#btn-submit'); await sleep(1100);
+  check(!await page.locator('#confirm-overlay').isVisible(), 'no "is the last photo the waybill sticker?" question for a Test job');
+  check(await page.evaluate(() => {
+    const j = window.__mockdb.jobs.find(x => x.note === 'TESTPRINT via check' && x.tab === 'want');
+    return !!(j && j.nextTab === 'test' && j.jsCount === 2 && j.photoIds.length === 3 && j.telegram === 'yes' && j.testKind === 'picture' && j.pic === 'Bob');
+  }), 'the check is saved bound for Test: 2 jobsheet + 1 printed, Telegram yes · Picture · Bob');
+  check((await page.locator('#topcard .foot .cap').textContent()).indexOf('→🧪 after ✅') >= 0, 'swipe deck shows →🧪');
+  await page.evaluate(() => { document.getElementById('scroller').scrollTop = 0; }); await sleep(200);
+  pb = await page.locator('#topcard').boundingBox();
+  await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(pb.x + pb.width / 2 + i * 25, pb.y + pb.height / 2, { steps: 2 });
+  await page.mouse.up();
+  await sleep(900);
+  check(await page.evaluate(() => {
+    const t = window.__mockdb.jobs.find(x => x.note === 'TESTPRINT via check' && x.tab === 'test');
+    return !!(t && t.fromCheck && t.status === 'pending' && t.jsCount === 2 && t.photoIds.length === 3 && t.telegram === 'yes' && t.testKind === 'picture' && t.pic === 'Bob' && t.customer === 'SN');
+  }), '❤️ pushed it to the Test board with photos, split and all three details');
+  check((await page.locator('#toast').textContent()).indexOf('sent to Test') >= 0, 'toast says "sent to Test"');
+  const tp_gotMeta = await page.locator('#want-responded .card').filter({ hasText: 'TESTPRINT via check' }).locator('.meta').textContent();
+  check(tp_gotMeta.indexOf('Test: ⏳ To Do') >= 0, 'Got It card shows the Test job live (Test: ⏳ To Do)');
+  check((await page.locator('#want-responded .card').filter({ hasText: 'TESTPRINT via check' }).locator('.chip.tg-yes').count()) === 1, '…with its test chips');
+  await page.click('#nav-test'); await sleep(450);
+  const tp_cCard = page.locator('#test-list .card').filter({ hasText: 'TESTPRINT via check' });
+  check((await tp_cCard.count()) === 1 && (await tp_cCard.locator('.tg-line').count()) === 1 &&
+    (await tp_cCard.locator('.chip.pic').textContent()).indexOf('Bob') >= 0 && (await tp_cCard.textContent()).indexOf('passed check') >= 0,
+    'it shows on the Test page: passed check · Telegram reminder · 🧑‍💼 Bob');
+
   // 📺 the TV: Defect column split in two, strip shorter
   await page.setViewportSize({ width: 1600, height: 900 }); await sleep(200);
   await page.evaluate(() => openProdView()); await sleep(700);
