@@ -597,8 +597,12 @@
   #pv-defect .pv-grid2, #pv-test .pv-grid2, #pv-problems .pv-grid2 { grid-template-columns: 1fr; }
   /* the Defect column is shared: 🚨 Defect on the top half, 🧪 Test prints
      on the bottom half — each half scrolls on its own */
-  .pv-half { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
-  .pv-half + .pv-half { border-top: 4px solid #e3e7d8; }
+  .pv-col.pv-split { background: transparent; box-shadow: none; border-radius: 0; overflow: visible; gap: 10px; }
+  /* each half is its own rounded card, so the Test header curves like the rest */
+  .pv-half {
+    flex: 1 1 0; min-height: 0; display: flex; flex-direction: column;
+    background: #fff; border-radius: 16px; box-shadow: var(--shadow); overflow: hidden;
+  }
   .pv-col h3.pv-h-test { background: linear-gradient(135deg, #1e40af, #3b82f6); }
   .pv-col h3.pv-h-prob { background: linear-gradient(135deg, #b91c1c, #dc2626); }
   /* 👁️ SIMPLE VIEW — the Problems column folds away; Delivery, Postage and
