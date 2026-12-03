@@ -60,7 +60,7 @@ function ensureSetup_() {
                     'nextTab', 'nextCategory', 'nextDueAt', 'nextJobId',
                     'problem', 'problemAt', 'printedAt', 'printPhotoId', 'printThumbId',
                     'deliveredAt', 'deliveredPhotoId', 'deliveredThumbId', 'problemNote', 'deliveredVia', 'deliveredBy', 'sentAt',
-                    'probLog', 'alsoDefect', 'defectJobId', 'jobName', 'defectType', 'alsoSent']);
+                    'probLog', 'alsoDefect', 'defectJobId', 'jobName', 'defectType', 'alsoSent', 'proofOrigId']);
       sh.setFrozenRows(1);
       props.setProperty('SHEET_ID', ss.getId());
     }
@@ -73,7 +73,7 @@ function ensureSetup_() {
   }
 }
 
-var JOB_COLS = 40; // width of one job row (see the header in ensureSetup_)
+var JOB_COLS = 41; // width of one job row (see the header in ensureSetup_)
 
 /** Whose fault a defect is: 'designer' (artwork / office) or 'production'
     (the factory floor). '' = not labelled (jobs from before the labels). */
@@ -91,7 +91,7 @@ function getSheet_() {
   if (props.getProperty('JOB_COLS') !== String(JOB_COLS)) {
     var have = sh.getMaxColumns();
     if (have < JOB_COLS) sh.insertColumnsAfter(have, JOB_COLS - have);
-    sh.getRange(1, 36, 1, 5).setValues([['alsoDefect', 'defectJobId', 'jobName', 'defectType', 'alsoSent']]);
+    sh.getRange(1, 36, 1, 6).setValues([['alsoDefect', 'defectJobId', 'jobName', 'defectType', 'alsoSent', 'proofOrigId']]);
     props.setProperty('JOB_COLS', String(JOB_COLS));
   }
   return sh;
@@ -126,7 +126,7 @@ function cleanName_(s) {
   return String(s || '').replace(/[\r\n\/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
 }
 
-var TAB_TAG = { want: 'CHECKING', delivery: 'DELIVERY', postage: 'POSTAGE', defect: 'DEFECT' };
+var TAB_TAG = { want: 'CHECKING', delivery: 'DELIVERY', postage: 'POSTAGE', defect: 'DEFECT', test: 'TEST' };
 
 /**
  * Human-readable Drive file name, so evidence is findable in Drive alone:
@@ -165,7 +165,7 @@ function childFolder_(parent, name) {
 /** Master evidence folder — the app's own "Kilang App Photos" folder. */
 function masterFolder_() { return getFolder_(); }
 
-var TAB_FOLDER = { want: 'Checking', delivery: 'Delivery', postage: 'Postage', defect: 'Defect' };
+var TAB_FOLDER = { want: 'Checking', delivery: 'Delivery', postage: 'Postage', defect: 'Defect', test: 'Test' };
 
 /**
  * Evidence filing:
@@ -204,6 +204,7 @@ function photoKind_(tab, jsCount, index) {
     if (index < jsCount) return 'Jobsheet ' + (index + 1);
     return (tab === 'defect' ? 'Defect ' : 'Waybill ') + (index - jsCount + 1);
   }
+  if (tab === 'test') return 'Jobsheet ' + (index + 1); // a test print is posted with its jobsheet only
   return 'Photo ' + (index + 1);
 }
 
@@ -322,7 +323,10 @@ function rowToJob_(r) {
     defectType: defectType_(r[38]), // 'designer' | 'production' | '' (Defect jobs + checks that also go to Defect)
     // a Defect job that is ALSO on Postage / Delivery: 'postage:<job id>'
     alsoTab: String(r[39] || '').split(':')[0] || '',
-    alsoJobId: String(r[39] || '').split(':')[1] || ''
+    alsoJobId: String(r[39] || '').split(':')[1] || '',
+    // 🧪 TEST prints: the proof exactly as the camera took it (no shrinking),
+    // kept in Drive next to the light copy the app shows
+    proofOrigId: r[40] || ''
   };
 }
 
@@ -848,7 +852,7 @@ function resetDone(pin) {
         var finished =
           (tab === 'want' && status === 'got') ||
           (status === 'done' && (
-            tab === 'defect' ||
+            tab === 'defect' || tab === 'test' ||
             (tab === 'delivery' && vals[i][27]) ||   // deliveredAt set
             (tab === 'postage' && vals[i][33])));    // sentAt set
         if (finished) {
@@ -893,11 +897,55 @@ function updateProof(id, proofBase64, proofThumbBase64) {
     if (vals[2]) toTrash.push(vals[2]); // old proof thumb
     sh.getRange(row, 11).setValue(proofId);
     sh.getRange(row, 13).setValue(proofThumbId);
+    // 🧪 the full-quality copy belonged to the OLD picture — the retake
+    // sends its own right after this
+    var oldOrig = sh.getRange(row, 41).getValue();
+    if (oldOrig) { toTrash.push(oldOrig); sh.getRange(row, 41).setValue(''); }
   } finally {
     lock.releaseLock();
   }
   for (var i = 0; i < toTrash.length; i++) trashFile_(toTrash[i]);
   return { id: id, proofPhotoId: proofId, proofThumbId: proofThumbId };
+}
+
+/**
+ * 🧪 TEST PRINT — keep the proof EXACTLY as the camera took it. The customer
+ * judges the print from this picture, so it must not be shrunk like every
+ * other photo in the app. The app keeps showing the light copy (fast); this
+ * file sits in the same Drive folder and the card links straight to it.
+ * A retake sends a new one, which replaces the old.
+ * mime: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/heic'
+ */
+var ORIG_EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/heic': '.heic', 'image/heif': '.heif' };
+function saveProofOriginal(id, base64Data, mime) {
+  if (!base64Data) throw new Error('Photo required');
+  mime = ORIG_EXT[mime] ? mime : 'image/jpeg';
+  var lbl = jobLabel_(id);
+  if (lbl.tab !== 'test') throw new Error(lbl.tab ? 'Full-quality photos are for Test prints only' : 'Job not found');
+  // Save BEFORE taking the lock (Drive is the slow part).
+  var folder = jobFolderOf_(lbl);
+  var blob = Utilities.newBlob(Utilities.base64Decode(base64Data), mime,
+    fileLabel_('PROOF FULL QUALITY', lbl.customer) + ORIG_EXT[mime]);
+  var file = folder.createFile(blob);
+  try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+  var fid = file.getId(), old = '', gone = false;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var sh = getSheet_();
+    var row = findRow_(sh, id);
+    // the job vanished, or its proof was removed while this was on its way
+    if (row < 0 || !sh.getRange(row, 11).getValue()) gone = true;
+    else {
+      old = sh.getRange(row, 41).getValue();
+      sh.getRange(row, 41).setValue(fid);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  if (gone) { trashFile_(fid); throw new Error('This job has no proof photo'); }
+  if (old) trashFile_(old);
+  return { id: id, proofOrigId: fid };
 }
 
 /**
@@ -919,6 +967,8 @@ function deleteProof(id) {
     sh.getRange(row, 10).setValue('');       // doneAt
     sh.getRange(row, 11).setValue('');       // proofPhotoId
     sh.getRange(row, 13).setValue('');       // proofThumbId
+    var orig = sh.getRange(row, 41).getValue(); // 🧪 full-quality copy goes too
+    if (orig) { toTrash.push(orig); sh.getRange(row, 41).setValue(''); }
     // a job that is no longer Done cannot stay "delivered" either
     var dv = sh.getRange(row, 28, 1, 3).getValues()[0];
     if (dv[1]) toTrash.push(dv[1]);
@@ -1019,8 +1069,8 @@ function setDefectTarget(n, pin) {
 function getAllData() {
   var sh = getSheet_();
   var last = sh.getLastRow();
-  var jobs = { want: [], delivery: [], postage: [], defect: [] };
-  var counts = { want: 0, delivery: 0, postage: 0, defect: 0 };
+  var jobs = { want: [], delivery: [], postage: [], defect: [], test: [] };
+  var counts = { want: 0, delivery: 0, postage: 0, defect: 0, test: 0 };
   if (last < 2) return { jobs: jobs, counts: counts, invLastAt: invLastAt_(), defectMonth: defectMonth_([]) };
   var rows = sh.getRange(2, 1, last - 1, JOB_COLS).getValues();
   for (var i = 0; i < rows.length; i++) {
@@ -1030,7 +1080,7 @@ function getAllData() {
     jobs[r[1]].push(j);
     if (j.status === 'pending') counts[r[1]]++;
   }
-  jobs.want.reverse(); jobs.delivery.reverse(); jobs.postage.reverse(); jobs.defect.reverse();
+  jobs.want.reverse(); jobs.delivery.reverse(); jobs.postage.reverse(); jobs.defect.reverse(); jobs.test.reverse();
   // invLastAt rides along so the header can show "📦 Stock counted 3 days ago";
   // defectMonth is counted over ALL rows (archived too) — see defectMonth_
   return { jobs: jobs, counts: counts, invLastAt: invLastAt_(), defectMonth: defectMonth_(rows) };
@@ -1352,8 +1402,8 @@ function reportProblem(id, kind, text) {
     if (row < 0) throw new Error('Job not found');
     var vals = sh.getRange(row, 1, 1, JOB_COLS).getValues()[0];
     if (mark !== 'custom' &&
-        vals[1] !== 'delivery' && vals[1] !== 'postage' && vals[1] !== 'defect') {
-      throw new Error('Only Delivery/Postage/Defect jobs can be reported');
+        vals[1] !== 'delivery' && vals[1] !== 'postage' && vals[1] !== 'defect' && vals[1] !== 'test') {
+      throw new Error('Only Delivery/Postage/Defect/Test jobs can be reported');
     }
     if (mark === 'nosticker' && vals[1] !== 'postage') {
       throw new Error('No-sticker reports are for Postage jobs');
@@ -1948,7 +1998,7 @@ function getPerformance(pin) {
 function getCounts() {
   var sh = getSheet_();
   var last = sh.getLastRow();
-  var counts = { want: 0, delivery: 0, postage: 0, defect: 0 };
+  var counts = { want: 0, delivery: 0, postage: 0, defect: 0, test: 0 };
   if (last < 2) return counts;
   var rows = sh.getRange(2, 2, last - 1, 5).getValues(); // tab .. status
   for (var i = 0; i < rows.length; i++) {

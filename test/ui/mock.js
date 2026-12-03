@@ -128,7 +128,7 @@
         .map(function (j) { return JSON.parse(JSON.stringify(j)); });
     },
     getCounts: function () {
-      var c = { want: 0, delivery: 0, postage: 0, defect: 0 };
+      var c = { want: 0, delivery: 0, postage: 0, defect: 0, test: 0 };
       db.jobs.forEach(function (j) { if (j.status === 'pending') c[j.tab]++; });
       return c;
     },
@@ -165,7 +165,7 @@
     },
     getAllData: function () {
       return {
-        jobs: { want: api.getJobs('want'), delivery: api.getJobs('delivery'), postage: api.getJobs('postage'), defect: api.getJobs('defect') },
+        jobs: { want: api.getJobs('want'), delivery: api.getJobs('delivery'), postage: api.getJobs('postage'), defect: api.getJobs('defect'), test: api.getJobs('test') },
         counts: api.getCounts(),
         invLastAt: db.inv.reduce(function (m, r) { return Math.max(m, Number(r.at) || 0); }, 0),
         defectMonth: (function () { // every PRODUCTION defect recorded this month, archived too; not deleted, not designer
@@ -355,7 +355,7 @@
       db.jobs.forEach(function (j) {
         if (j.status === 'archived' || j.status === 'deleted') return;
         var finished = (j.tab === 'want' && j.status === 'got') ||
-          (j.status === 'done' && (j.tab === 'defect' ||
+          (j.status === 'done' && (j.tab === 'defect' || j.tab === 'test' ||
             (j.tab === 'delivery' && j.deliveredAt) ||
             (j.tab === 'postage' && j.sentAt)));
         if (finished) {
@@ -381,12 +381,25 @@
       if (!j) throw new Error('Job not found');
       j.proofPhotoId = 'reproof-' + id;
       j.proofThumbId = proofThumb ? ('reproofth-' + id) : '';
+      j.proofOrigId = '';
       return { id: id, proofPhotoId: j.proofPhotoId, proofThumbId: j.proofThumbId };
+    },
+    saveProofOriginal: function (id, b64, mime) {
+      if (!b64) throw new Error('Photo required');
+      var j = db.jobs.find(function (x) { return x.id === id; });
+      if (!j) throw new Error('Job not found');
+      if (j.tab !== 'test') throw new Error('Full-quality photos are for Test prints only');
+      if (!j.proofPhotoId) throw new Error('This job has no proof photo');
+      uid++;
+      j.proofOrigId = 'orig' + uid;
+      db.origs = db.origs || {};
+      db.origs[j.proofOrigId] = { bytes: Math.floor(String(b64).length * 3 / 4), mime: mime || 'image/jpeg' };
+      return { id: id, proofOrigId: j.proofOrigId };
     },
     deleteProof: function (id) {
       var j = db.jobs.find(function (x) { return x.id === id; });
       if (!j) throw new Error('Job not found');
-      j.status = 'pending'; j.doneAt = ''; j.proofPhotoId = ''; j.proofThumbId = '';
+      j.status = 'pending'; j.doneAt = ''; j.proofPhotoId = ''; j.proofThumbId = ''; j.proofOrigId = '';
       j.deliveredAt = ''; j.deliveredPhotoId = ''; j.deliveredThumbId = ''; j.deliveredVia = ''; j.deliveredBy = ''; j.sentAt = '';
       return { id: id, status: 'pending' };
     },
@@ -456,7 +469,7 @@
       if (mark === 'custom' && !text) throw new Error('Type the problem first');
       var j = db.jobs.find(function (x) { return x.id === id; });
       if (!j) throw new Error('Job not found');
-      if (mark !== 'custom' && j.tab !== 'delivery' && j.tab !== 'postage' && j.tab !== 'defect') throw new Error('Only Delivery/Postage/Defect jobs can be reported');
+      if (mark !== 'custom' && j.tab !== 'delivery' && j.tab !== 'postage' && j.tab !== 'defect' && j.tab !== 'test') throw new Error('Only Delivery/Postage/Defect/Test jobs can be reported');
       if (mark === 'nosticker' && j.tab !== 'postage') throw new Error('No-sticker reports are for Postage jobs');
       if (mark === 'nojob' && j.tab !== 'postage') throw new Error('Got-sticker-no-job reports are for Postage jobs');
       if (j.problem === mark) return { id: id, problem: mark, problemAt: j.problemAt, probLog: j.probLog || [] };

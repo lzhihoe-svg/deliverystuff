@@ -1689,6 +1689,73 @@ console.log('\n== ➕ a Defect job is ALSO sent to Postage / Delivery (forgotten
   check(ctx.alsoSendDefect(oldD.id, { tab: 'delivery', category: 'pickup' }).job.category === 'pickup', '…and can be sent on');
 }
 
+console.log('\n== 🧪 TEST tab: test prints with a full-quality proof ==');
+{
+  const { ctx, sheetData, files } = makeEnv();
+  const live = () => Object.keys(files).filter(k => !files[k].trashed);
+  const t = ctx.addJob({ tab: 'test', category: '', note: 'print the FRONT only', jobName: 'JERSEY ATMA', customer: 'SN',
+    photos: [B64, B64], thumbs: [B64, B64], dueAt: Date.now() + 86400000 });
+  check(t.tab === 'test' && t.status === 'pending' && t.customer === 'SN' && t.jobName === 'JERSEY ATMA', 'a test print can be posted');
+  const all = ctx.getAllData();
+  check(all.jobs.test.length === 1 && all.jobs.test[0].id === t.id && all.counts.test === 1, 'it comes back on its own Test board with a badge count');
+  check(all.jobs.defect.length === 0 && all.jobs.delivery.length === 0 && all.jobs.postage.length === 0 && all.jobs.want.length === 0,
+    'and on no other board');
+  check(ctx.getCounts().test === 1, 'getCounts knows the Test tab');
+  check(all.defectMonth.count === 0, 'a test print is not a defect');
+  check(files[t.photoIds[0]].blob.name.indexOf('Jobsheet 1') >= 0 || String(files[t.photoIds[0]].blob.name).indexOf('Jobsheet') >= 0,
+    'its pictures are filed as Jobsheet pages');
+
+  // the full-quality copy needs a proof to belong to
+  throws(() => ctx.saveProofOriginal(t.id, B64, 'image/jpeg'), 'no full-quality copy before the proof exists');
+  throws(() => ctx.updateStatus(t.id, 'done', null, null, null), 'Done still needs the proof photo');
+  const n0 = live().length;
+  ctx.updateStatus(t.id, 'done', B64, B64, null);
+  check(ctx.getAllData().jobs.test[0].status === 'done' && ctx.getAllData().counts.test === 0, 'proof photo → Done (badge clears)');
+  check(live().length === n0 + 2, 'the light proof + its thumb are saved as usual');
+  const o1 = ctx.saveProofOriginal(t.id, B64, 'image/png');
+  check(!!o1.proofOrigId && ctx.getAllData().jobs.test[0].proofOrigId === o1.proofOrigId, 'the full-quality copy is saved and linked to the job');
+  check(files[o1.proofOrigId].blob.type === 'image/png' && /\.png$/.test(files[o1.proofOrigId].blob.name) &&
+    files[o1.proofOrigId].blob.name.indexOf('FULL QUALITY') >= 0, 'it keeps its own format (PNG stays PNG) and is named PROOF FULL QUALITY');
+  check(files[o1.proofOrigId].blob.bytes.length === Buffer.from(B64, 'base64').length, 'byte-for-byte what the phone sent — nothing shrunk');
+  check(files[o1.proofOrigId].folder === files[t.photoIds[0]].folder, 'in the same Drive folder as the jobsheet');
+  check(sheetData.find(r => r[0] === t.id)[40] === o1.proofOrigId, 'stored in column 41 (proofOrigId)');
+  check(files[ctx.saveProofOriginal(t.id, B64, 'application/x-evil').proofOrigId].blob.type === 'image/jpeg', 'an unknown file type is stored as JPEG');
+  check(files[o1.proofOrigId].trashed === true, 'a newer full-quality copy replaces (trashes) the old one');
+
+  // retake: the old full-quality copy goes with the old picture
+  const cur = ctx.getAllData().jobs.test[0].proofOrigId;
+  ctx.updateProof(t.id, B64, B64);
+  check(ctx.getAllData().jobs.test[0].proofOrigId === '' && files[cur].trashed === true, 'Retake Proof drops the old full-quality copy');
+  const o2 = ctx.saveProofOriginal(t.id, B64, 'image/jpeg');
+  check(ctx.getAllData().jobs.test[0].proofOrigId === o2.proofOrigId, '…and the retake brings its own');
+  // remove proof: back to To Do, full-quality copy gone
+  ctx.deleteProof(t.id);
+  const back = ctx.getAllData().jobs.test[0];
+  check(back.status === 'pending' && back.proofOrigId === '' && files[o2.proofOrigId].trashed === true, 'Remove Proof → back to To Do, full-quality copy trashed');
+  const nB = live().length;
+  throws(() => ctx.saveProofOriginal(t.id, B64, 'image/jpeg'), 'a late full-quality upload for a removed proof is refused');
+  check(live().length === nB, '…and leaves no stray file in Drive');
+
+  // only for test prints
+  const d = ctx.addJob({ tab: 'delivery', category: 'bus', note: 'd', photos: [B64], thumbs: [B64] });
+  ctx.updateStatus(d.id, 'done', B64, B64, null);
+  throws(() => ctx.saveProofOriginal(d.id, B64, 'image/jpeg'), 'other boards do not take full-quality copies');
+  throws(() => ctx.saveProofOriginal('nope', B64, 'image/jpeg'), 'unknown job refused');
+
+  // problems + reset behave like the other boards
+  const t2 = ctx.addJob({ tab: 'test', category: '', note: 'second', photos: [B64], thumbs: [B64] });
+  check(ctx.reportProblem(t2.id).problem === 'reported', 'a test print can be reported "Haven\'t received"');
+  ctx.updateStatus(t.id, 'done', B64, B64, null);
+  ctx.resetDone(PIN);
+  const after = ctx.getAllData().jobs.test;
+  check(after.length === 1 && after[0].id === t2.id, 'CLEAR DONE archives the printed test, the unprinted one stays');
+
+  // an older 40-column row still reads
+  const old = ctx.addJob({ tab: 'test', category: '', note: 'old row', photos: [B64], thumbs: [B64] });
+  sheetData.find(r => r[0] === old.id).length = 40;
+  check(ctx.getAllData().jobs.test.find(j => j.id === old.id).proofOrigId === '', 'a 40-column row reads back with no full-quality copy');
+}
+
 console.log('\n================================');
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

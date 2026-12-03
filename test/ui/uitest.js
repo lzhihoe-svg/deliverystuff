@@ -467,7 +467,7 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   await viaMenu('#stats-btn');
   await sleep(300);
   check(await page.locator('#stats-overlay').isVisible(), 'stats window opens');
-  check((await page.locator('#stats-body .st-card').count()) === 4, 'one card per page (Checking, Delivery, Postage, Defect)');
+  check((await page.locator('#stats-body .st-card').count()) === 5, 'one card per page (Checking, Delivery, Postage, Defect, Test)');
   const stTxt = await page.locator('#stats-body').textContent();
   check(stTxt.indexOf('Checking') >= 0 && stTxt.indexOf('Delivery') >= 0 &&
         stTxt.indexOf('Postage') >= 0 && stTxt.indexOf('Defect') >= 0, 'all 4 sections named');
@@ -481,7 +481,7 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   const dNums = await page.locator('#stats-body .st-card').nth(1).locator('.st-cell .n').allTextContents();
   check(dNums[0] === stExpect.pend && dNums[1] === stExpect.done,
     'delivery numbers match the live board (' + dNums.join('/') + ')');
-  check((await page.locator('#stats-body .st-bar').count()) === 4, 'progress bar on every page');
+  check((await page.locator('#stats-body .st-bar').count()) === 5, 'progress bar on every page');
   await page.click('#stats-overlay .x-close');
   await sleep(200);
   await page.evaluate(() => setRole('staff', ''));
@@ -2840,6 +2840,131 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
     refresh();
   }, dtRole);
   await sleep(600);
+
+  // 🧪 TEST TAB — test prints, proof kept at full camera quality
+  console.log('\n-- 🧪 TEST tab: post a test print, proof at full quality --');
+  const fsT = require('fs');
+  check((await page.locator('#nav-test').count()) === 1 && (await page.locator('#nav-test .nav-lbl').textContent()) === 'Test', 'Test tab in the bottom nav, after Defect');
+  check(await page.evaluate(() => {
+    const ids = Array.from(document.querySelectorAll('nav button')).map(b => b.id);
+    return ids.join() === 'nav-want,nav-delivery,nav-postage,nav-defect,nav-test,nav-post';
+  }), 'nav order: Checking · Delivery · Postage · Defect · Test · Post');
+  check(await page.evaluate(() => {
+    const bs = Array.from(document.querySelectorAll('nav button')).map(b => b.getBoundingClientRect());
+    const lb = Array.from(document.querySelectorAll('nav .nav-lbl')).map(b => b.getBoundingClientRect());
+    let ok = bs[bs.length - 1].right <= window.innerWidth + 1 && bs[0].left >= -1;
+    for (let i = 1; i < lb.length; i++) if (lb[i].left < lb[i - 1].right - 0.5) ok = false; // labels never overlap
+    return ok;
+  }), 'all six buttons fit the phone width, labels do not overlap');
+  await page.click('#nav-test'); await sleep(400);
+  check(await page.locator('#page-test').isVisible() && !await page.locator('#page-defect').isVisible(), 'the Test page opens');
+  await page.click('#nav-post'); await sleep(250);
+  check((await page.locator('#upload-title').textContent()).indexOf('Test Print') >= 0, "post window titled '🧪 Post Test Print'");
+  check(await page.locator('#generic-photos').isVisible() && !await page.locator('#postage-groups').isVisible() &&
+    (await page.locator('#photos-label').textContent()).indexOf('Jobsheet') >= 0, 'one photo list, labelled Jobsheet photos');
+  check(!await page.locator('#deftype-wrap').isVisible() && !await page.locator('#next-wrap').isVisible() && !await page.locator('#upload-cat-wrap').isVisible(),
+    'no defect / pipeline / delivery-method questions');
+  await page.setInputFiles('#photos-file', [IMG]); await sleep(700);
+  await page.fill('#upload-customer', 'Tina');
+  await page.fill('#upload-jobname', 'TEST JERSEY');
+  await openOpts();
+  check(await page.locator('#due-wrap').isVisible(), 'a test print can have a Ready-by');
+  await page.fill('#upload-note', 'TESTPRINT front only');
+  await page.click('#btn-submit'); await sleep(1100);
+  check(await page.evaluate(() => {
+    const j = window.__mockdb.jobs.find(x => x.note === 'TESTPRINT front only');
+    return !!(j && j.tab === 'test' && j.status === 'pending' && j.customer === 'Tina' && j.jobName === 'TEST JERSEY' && j.photoIds.length === 1);
+  }), 'saved on the Test board, waiting to be printed');
+  const tp_tCard = page.locator('#test-list .card').filter({ hasText: 'TESTPRINT front only' });
+  check((await tp_tCard.count()) === 1 && (await tp_tCard.locator('.btn.green').textContent()).indexOf('Take Proof Photo') >= 0, 'card shows with "Done! Take Proof Photo"');
+  check((await page.locator('#badge-test').textContent()) === '1', 'red badge counts the waiting test print');
+  check((await tp_tCard.locator('.orig-link').count()) === 0, 'no full-quality link before the proof');
+  // the proof — a "camera" file far bigger than the app's 1100px copy
+  const tp_BIG = path.join(__dirname, 'test-big.png');
+  await page.evaluate(() => {
+    const c = document.createElement('canvas'); c.width = 2400; c.height = 1800;
+    const g = c.getContext('2d');
+    for (let i = 0; i < 400; i++) { g.fillStyle = 'hsl(' + (i * 37 % 360) + ',80%,' + (30 + i % 40) + '%)'; g.fillRect((i * 97) % 2400, (i * 61) % 1800, 300, 200); }
+    window.__bigPng = c.toDataURL('image/png').split(',')[1];
+  });
+  fsT.writeFileSync(tp_BIG, Buffer.from(await page.evaluate(() => window.__bigPng), 'base64'));
+  const tp_bigSize = fsT.statSync(tp_BIG).size;
+  const tp_tId = await page.evaluate(() => window.__mockdb.jobs.find(x => x.note === 'TESTPRINT front only').id);
+  await clickSafe(tp_tCard.locator('.btn.green'));
+  await page.setInputFiles('#proof-file', tp_BIG); await sleep(1800);
+  check(await page.evaluate(id => window.__mockdb.jobs.find(x => x.id === id).status === 'done', tp_tId), 'proof photo → the test print is Done');
+  const tp_oInfo = await page.evaluate(id => {
+    const j = window.__mockdb.jobs.find(x => x.id === id);
+    return j.proofOrigId ? Object.assign({ id: j.proofOrigId }, window.__mockdb.origs[j.proofOrigId]) : null;
+  }, tp_tId);
+  check(!!tp_oInfo && tp_oInfo.bytes === tp_bigSize && tp_oInfo.mime === 'image/png',
+    'the FULL-QUALITY copy reached the server byte-for-byte (' + tp_bigSize + ' bytes, PNG) — not shrunk');
+  check((await tp_tCard.locator('.proof img').count()) === 1, 'the card shows the proof (light copy — fast)');
+  const tp_oHref = await tp_tCard.locator('a.orig-link').getAttribute('href').catch(() => null);
+  check(!!tp_oHref && tp_oHref.indexOf('drive.google.com/file/d/' + tp_oInfo.id) >= 0 && (await tp_tCard.locator('a.orig-link').getAttribute('target')) === '_blank',
+    'the card links to the FULL-QUALITY photo in Drive (opens outside the app)');
+  check((await page.locator('#badge-test').isVisible()) === false, 'badge clears once it is printed');
+  // a file too big to send in one go is re-saved at FULL size, top quality
+  await page.evaluate(() => { window.__ORIG_MAX = 1000; });
+  await page.evaluate(id => startReProof(id), tp_tId).catch(() => {});
+  await page.setInputFiles('#proof-file', tp_BIG); await sleep(1800);
+  const tp_oInfo2 = await page.evaluate(id => {
+    const j = window.__mockdb.jobs.find(x => x.id === id);
+    return j.proofOrigId ? Object.assign({ id: j.proofOrigId }, window.__mockdb.origs[j.proofOrigId]) : null;
+  }, tp_tId);
+  check(!!tp_oInfo2 && tp_oInfo2.id !== tp_oInfo.id && tp_oInfo2.mime === 'image/jpeg' && tp_oInfo2.bytes > 20000,
+    'Retake: a new full-quality copy replaces the old one (oversized file → full-size JPEG)');
+  await page.evaluate(() => { delete window.__ORIG_MAX; });
+  check((await tp_tCard.locator('a.orig-link').getAttribute('href')).indexOf(tp_oInfo2.id) >= 0, 'the link follows the retake');
+  // other boards are untouched: their proofs stay light, no full-quality upload
+  const tp_nOrig = await page.evaluate(() => Object.keys(window.__mockdb.origs || {}).length);
+  await page.evaluate(() => { window.__mockapi.addJob({ tab: 'delivery', category: 'bus', note: 'TESTPRINT plain delivery', customer: 'Tina', photos: ['tp1'], thumbs: ['tp1'] }); refresh(); });
+  await sleep(500);
+  await page.click('#nav-delivery'); await sleep(400);
+  const tp_pdId = await page.evaluate(() => window.__mockdb.jobs.find(x => x.note === 'TESTPRINT plain delivery').id);
+  await page.evaluate(id => startProof(id), tp_pdId).catch(() => {});
+  await page.setInputFiles('#proof-file', tp_BIG); await sleep(1500);
+  check(await page.evaluate(n => Object.keys(window.__mockdb.origs || {}).length === n, tp_nOrig) &&
+    (await page.locator('#delivery-list .card').filter({ hasText: 'TESTPRINT plain delivery' }).locator('.orig-link').count()) === 0,
+    'a Delivery proof sends NO full-quality copy (only Test prints do)');
+  // remove proof → back to To Do, link gone
+  await page.click('#nav-test'); await sleep(400);
+  await page.evaluate(id => removeProof(id), tp_tId); await sleep(250);
+  await page.click('#confirm-yes').catch(() => {}); await sleep(600);
+  check(await page.evaluate(id => { const j = window.__mockdb.jobs.find(x => x.id === id); return j.status === 'pending' && !j.proofOrigId; }, tp_tId) &&
+    (await tp_tCard.locator('.orig-link').count()) === 0, 'Remove Proof → back to To Do, the full-quality copy goes too');
+  // 📺 the TV: Defect column split in two, strip shorter
+  await page.setViewportSize({ width: 1600, height: 900 }); await sleep(200);
+  await page.evaluate(() => openProdView()); await sleep(700);
+  const tp_tv = await page.evaluate(() => {
+    const d = document.getElementById('pv-defect').parentElement.getBoundingClientRect();
+    const t = document.getElementById('pv-test').parentElement.getBoundingClientRect();
+    const col = document.getElementById('pv-defect').closest('.pv-col');
+    const sb = Array.from(document.querySelectorAll('#pv-statsbar .pv-sb')).map(e => Math.round(e.getBoundingClientRect().height));
+    return { same: col === document.getElementById('pv-test').closest('.pv-col'), dh: d.height, th: t.height, below: t.top >= d.bottom - 1,
+      w: Math.abs(d.width - t.width) < 1, head: document.getElementById('pv-test').parentElement.querySelector('h3').textContent,
+      card: Array.from(document.querySelectorAll('#pv-test .pv-card2')).some(c => c.textContent.indexOf('TEST JERSEY') >= 0),
+      cnt: document.querySelector('#pv-test .pv-count').textContent, sb: sb,
+      scrollD: getComputedStyle(document.getElementById('pv-defect')).overflowY, scrollT: getComputedStyle(document.getElementById('pv-test')).overflowY };
+  });
+  check(tp_tv.same && tp_tv.below && tp_tv.w && tp_tv.head.indexOf('Test') >= 0, 'TV: 🧪 Test sits UNDER 🚨 Defect in the same column');
+  check(Math.abs(tp_tv.dh - tp_tv.th) <= 6, 'the column is split in half (' + Math.round(tp_tv.dh) + 'px / ' + Math.round(tp_tv.th) + 'px)');
+  check(tp_tv.scrollD === 'auto' && tp_tv.scrollT === 'auto', 'each half scrolls on its own');
+  check(tp_tv.card && tp_tv.cnt.indexOf('To print') >= 0, 'the test print shows in the Test half with its own counts');
+  check(tp_tv.sb.every(h => h <= 47 && h >= 40) && new Set(tp_tv.sb).size === 1, 'top strip is ~15% shorter (' + tp_tv.sb[0] + 'px, was 54px), all tiles equal');
+  check(await page.evaluate(() => Array.from(document.querySelectorAll('#pv-statsbar .pv-nb')).every(e => e.scrollWidth <= e.clientWidth + 1 &&
+    e.getBoundingClientRect().bottom <= e.closest('.pv-sb').getBoundingClientRect().bottom + 0.5)), 'no number is clipped in the shorter strip');
+  check(await page.evaluate(() => { const h = document.getElementById('pv-month').getBoundingClientRect().height; return h <= 60 && h >= 40; }),
+    'the defect tally is the compact half-height bar');
+  await page.evaluate(() => closeProdView()); await sleep(200);
+  await page.setViewportSize({ width: 390, height: 740 }); await sleep(250);
+  // tidy up
+  await page.evaluate(() => {
+    for (let i = window.__mockdb.jobs.length - 1; i >= 0; i--) if (String(window.__mockdb.jobs[i].note).indexOf('TESTPRINT') === 0) window.__mockdb.jobs.splice(i, 1);
+    refresh();
+  });
+  await sleep(600);
+  try { fsT.unlinkSync(tp_BIG); } catch (e) {}
   await page.click('#nav-defect'); await sleep(400);
   check((await defCard.locator('.photo-pair .lbl').nth(1).textContent()).indexOf('Defect') >= 0,
     'card shows Jobsheet | Defect side by side');

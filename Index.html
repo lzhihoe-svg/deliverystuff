@@ -233,6 +233,13 @@
   /* whose defect: 🎨 designer (office) / 🏭 production (factory floor) */
   .chip.dt-designer   { background: #f3e8ff; color: #6b21a8; }
   .chip.dt-production { background: #ffedd5; color: #9a3412; }
+  /* 🧪 Test print: the proof at full camera quality, one tap away */
+  .orig-link {
+    display: block; margin-top: 8px; padding: 10px 12px; border-radius: 12px; text-align: center;
+    background: #dbeafe; color: #1e3a8a; font-weight: 800; font-size: 13.5px; text-decoration: none;
+    border: 1.5px solid #93c5fd;
+  }
+  .orig-link.wait { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
   .deftype-row { display: flex; gap: 8px; margin: 2px 0 10px; }
   .deftype-btn {
     flex: 1; min-width: 0; border: 2px solid #d3dcc3; background: #fff; color: #4b5142;
@@ -546,7 +553,7 @@
     gap: 10px; padding: 10px 12px 0;
   }
   .pv-sb {
-    background: #fff; border-radius: 14px; padding: 7px 14px;
+    background: #fff; border-radius: 14px; padding: 4px 14px;
     box-shadow: var(--shadow); display: flex; align-items: center; gap: 16px;
     min-width: 0; overflow: hidden;
   }
@@ -557,18 +564,18 @@
   }
   .pv-nb { flex: 0 0 auto; }
   /* the slim Defect + Problems tiles pack tighter so both numbers fit */
-  .pv-statsbar .pv-sb:nth-child(3), .pv-statsbar .pv-sb:nth-child(4) { gap: 9px; padding: 7px 10px; }
+  .pv-statsbar .pv-sb:nth-child(3), .pv-statsbar .pv-sb:nth-child(4) { gap: 9px; padding: 4px 10px; }
   .pv-statsbar .pv-sb:nth-child(3) h4, .pv-statsbar .pv-sb:nth-child(4) h4 { font-size: 12px; }
   .pv-statsbar .pv-sb:nth-child(3) .pv-nb, .pv-statsbar .pv-sb:nth-child(4) .pv-nb { min-width: 38px; }
   /* KPI: BIG colour-coded number with a small label under it */
   .pv-nb { text-align: center; min-width: 48px; white-space: nowrap; }
   .pv-nb b {
-    display: block; font-size: 25px; line-height: 1.05; font-weight: 800;
+    display: block; font-size: 23px; line-height: 1; font-weight: 800;
     font-variant-numeric: tabular-nums; color: #334155;
   }
   .pv-nb .l {
-    display: block; font-size: 9.5px; font-weight: 800; letter-spacing: .06em;
-    text-transform: uppercase; color: var(--muted); margin-top: 1px;
+    display: block; font-size: 9px; font-weight: 800; letter-spacing: .06em; line-height: 1.2;
+    text-transform: uppercase; color: var(--muted); margin-top: 0;
   }
   .pv-nb.good b { color: #4d7c0f; }
   .pv-nb.amber b { color: #b45309; }
@@ -587,7 +594,12 @@
     .pv-grid { padding: 10px 10px 12px; }
   }
   /* the slim Defect + Problems columns fit ONE card per row */
-  #pv-defect .pv-grid2, #pv-problems .pv-grid2 { grid-template-columns: 1fr; }
+  #pv-defect .pv-grid2, #pv-test .pv-grid2, #pv-problems .pv-grid2 { grid-template-columns: 1fr; }
+  /* the Defect column is shared: 🚨 Defect on the top half, 🧪 Test prints
+     on the bottom half — each half scrolls on its own */
+  .pv-half { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+  .pv-half + .pv-half { border-top: 4px solid #e3e7d8; }
+  .pv-col h3.pv-h-test { background: linear-gradient(135deg, #1e40af, #3b82f6); }
   .pv-col h3.pv-h-prob { background: linear-gradient(135deg, #b91c1c, #dc2626); }
   /* 👁️ SIMPLE VIEW — the Problems column folds away; Delivery, Postage and
      Defect widen to fill the whole TV (problem jobs still show 🚨 on their
@@ -621,12 +633,16 @@
   /* 🎯 this month's defect tally — the number the team's reward rides on.
      Big enough to read from across the factory; colour says how it stands. */
   .pv-month {
-    border-radius: 12px; padding: 8px 8px 9px; margin: 2px 0 8px; text-align: center;
+    display: flex; align-items: center; gap: 9px;
+    border-radius: 10px; padding: 6px 10px; margin: 2px 0 6px; text-align: left;
     background: #f1f5f9; border: 2px solid #cbd5e1; color: #334155;
   }
-  .pv-month .n { font-size: 46px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
-  .pv-month .l { font-size: 10.5px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; margin-top: 3px; }
-  .pv-month .t { font-size: 11.5px; font-weight: 800; margin-top: 5px; line-height: 1.3; }
+  /* compact: the big number on the left, label + status stacked beside it */
+  .pv-month .n { font-size: 40px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; flex: none; }
+  .pv-month .w { min-width: 0; flex: 1; }
+  .pv-month .l { font-size: 10.5px; font-weight: 800; line-height: 1.25;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pv-month .t { font-size: 10.5px; font-weight: 800; margin-top: 1px; line-height: 1.25; }
   .pv-month.ok   { background: #dcfce7; border-color: #16a34a; color: #14532d; }
   .pv-month.warn { background: #fef3c7; border-color: #f59e0b; color: #78350f; }
   .pv-month.over { background: #fee2e2; border-color: #dc2626; color: #7f1d1d; }
@@ -1040,6 +1056,12 @@
   <div class="page" id="page-defect">
     <div id="defect-list"></div>
   </div>
+
+  <!-- ================= TAB 5 : TEST PRINT (office posts the jobsheet → the factory prints a
+       sample and snaps it at FULL camera quality for the customer to approve) ================= -->
+  <div class="page" id="page-test">
+    <div id="test-list"></div>
+  </div>
 </div>
 
 <!-- ================= BOTTOM NAV ================= -->
@@ -1059,6 +1081,10 @@
   <button id="nav-defect" onclick="switchTab('defect')">
     <span class="ico">🚨</span><span class="nav-lbl">Defect</span>
     <span class="badge" id="badge-defect"></span>
+  </button>
+  <button id="nav-test" onclick="switchTab('test')">
+    <span class="ico">🧪</span><span class="nav-lbl">Test</span>
+    <span class="badge" id="badge-test"></span>
   </button>
   <button id="nav-post" onclick="openUpload(null)">
     <span class="post-circle">＋</span><span class="nav-lbl">Post</span>
@@ -1353,7 +1379,11 @@
   <div class="pv-grid">
     <div class="pv-col"><h3>🚚 Delivery</h3><div class="pv-list" id="pv-delivery"></div></div>
     <div class="pv-col"><h3>📦 Postage</h3><div class="pv-list" id="pv-postage"></div></div>
-    <div class="pv-col"><h3>🚨 Defect</h3><div class="pv-list" id="pv-defect"></div></div>
+    <!-- one column, two boards: Defect on top, Test prints underneath -->
+    <div class="pv-col pv-split">
+      <div class="pv-half"><h3>🚨 Defect</h3><div class="pv-list" id="pv-defect"></div></div>
+      <div class="pv-half"><h3 class="pv-h-test">🧪 Test</h3><div class="pv-list" id="pv-test"></div></div>
+    </div>
     <div class="pv-col" id="pv-col-problems"><h3 class="pv-h-prob">🚨 Problems</h3><div class="pv-list" id="pv-problems"></div></div>
   </div>
 </div>
@@ -1422,6 +1452,7 @@
       <button data-t="delivery">🚚 Delivery</button>
       <button data-t="postage">📦 Postage</button>
       <button data-t="defect">🚨 Defect</button>
+      <button data-t="test">🧪 Test</button>
       <button data-t="__deleted" id="hist-del-btn" style="display:none">🗑️ Deleted</button>
     </div>
     <div class="hist-pills" id="hist-cats" style="display:none">
@@ -1472,7 +1503,7 @@
     role: localStorage.getItem('kilangRole') || '',
     pin: localStorage.getItem('kilangPin') || '',
     deliveryCat: '',
-    jobs: { want: [], delivery: [], postage: [], defect: [] },
+    jobs: { want: [], delivery: [], postage: [], defect: [], test: [] },
     upload: { photos: [], js: [], wb: [], cat: '' },   // entries: {b64,thumb} new, {id,thumbId} existing
     editing: null,
     proofJobId: null,
@@ -2212,7 +2243,7 @@
   function switchTab(tab) {
     var changed = state.tab !== tab;
     state.tab = tab;
-    ['want', 'delivery', 'postage', 'defect'].forEach(function (x) {
+    ['want', 'delivery', 'postage', 'defect', 'test'].forEach(function (x) {
       document.getElementById('page-' + x).classList.toggle('active', x === tab);
       document.getElementById('nav-' + x).classList.toggle('active', x === tab);
     });
@@ -2247,7 +2278,7 @@
         // change back for a moment — the "it changed, then changed back"
         // glitch on a slow network. Drop it and ask once more.
         if (askedAt <= lastLocalChangeAt) { refresh(); return; }
-        ['want', 'delivery', 'postage', 'defect'].forEach(function (tb) {
+        ['want', 'delivery', 'postage', 'defect', 'test'].forEach(function (tb) {
           state.jobs[tb] = res.jobs[tb] || [];
           // keep background-uploading jobs visible through a refresh
           inflightJobs.forEach(function (j) {
@@ -2289,7 +2320,7 @@
       .getAllData();
   }
   function renderBadges(c) {
-    ['want', 'delivery', 'postage', 'defect'].forEach(function (x) {
+    ['want', 'delivery', 'postage', 'defect', 'test'].forEach(function (x) {
       var b = document.getElementById('badge-' + x);
       b.style.display = c[x] > 0 ? 'block' : 'none';
       b.textContent = c[x];
@@ -2299,10 +2330,10 @@
   // Only the tab on screen is rebuilt. The other three are marked dirty
   // and rebuilt the moment they are opened — rebuilding all four on every
   // tap, swipe and auto-refresh was most of the lag on the factory phones.
-  var dirtyTab = { want: true, delivery: true, postage: true, defect: true };
-  var TAB_RENDER = { want: renderWant, delivery: renderDelivery, postage: renderPostage, defect: renderDefect };
+  var dirtyTab = { want: true, delivery: true, postage: true, defect: true, test: true };
+  var TAB_RENDER = { want: renderWant, delivery: renderDelivery, postage: renderPostage, defect: renderDefect, test: renderTest };
   function renderAll() {
-    dirtyTab.want = dirtyTab.delivery = dirtyTab.postage = dirtyTab.defect = true;
+    dirtyTab.want = dirtyTab.delivery = dirtyTab.postage = dirtyTab.defect = dirtyTab.test = true;
     renderVisible_();
   }
   function renderVisible_() {
@@ -2335,7 +2366,7 @@
     }
     if (j.status === 'pending') {
       if (j.tab === 'postage') out += jmItem_('jm-sentbus', 'sentbus', '🚌 Oops! Sent bus', 'take proof');
-      if ((j.tab === 'delivery' || j.tab === 'postage' || j.tab === 'defect') && !hasProb) {
+      if ((j.tab === 'delivery' || j.tab === 'postage' || j.tab === 'defect' || j.tab === 'test') && !hasProb) {
         out += jmItem_('jm-warn danger', 'noreceive', '❓ Haven\'t received', 'serious — tell office');
         if (j.tab === 'postage') {
           out += jmItem_('jm-sticker warn', 'nosticker', '🏷️ No sticker', 'tell office');
@@ -2355,7 +2386,7 @@
         out += jmItem_('jm-delsent warn', 'delsent', '↩️ Undo Sent', 'back to ready count');
       }
     }
-    if (j.tab === 'delivery' || j.tab === 'postage' || j.tab === 'defect') {
+    if (j.tab === 'delivery' || j.tab === 'postage' || j.tab === 'defect' || j.tab === 'test') {
       out += jmItem_('jm-chrono', 'chrono', '🕐 Chronology', 'full timeline');
     }
     if (isAdmin()) {
@@ -2374,13 +2405,13 @@
     var out = '';
     if (!pvProb_(j)) {
       if (j.status === 'pending' &&
-          (j.tab === 'delivery' || j.tab === 'postage' || j.tab === 'defect')) {
+          (j.tab === 'delivery' || j.tab === 'postage' || j.tab === 'defect' || j.tab === 'test')) {
         out += jmItem_('jm-warn danger', 'noreceive', '❓ Haven\'t received', 'serious — tell office');
         if (j.tab === 'postage') out += jmItem_('jm-sticker warn', 'nosticker', '🏷️ No sticker', 'tell office');
       }
       out += jmItem_('jm-problem danger', 'problem', '🚨 Problem', 'type it out');
     }
-    if (j.tab === 'delivery' || j.tab === 'postage' || j.tab === 'defect') {
+    if (j.tab === 'delivery' || j.tab === 'postage' || j.tab === 'defect' || j.tab === 'test') {
       out += jmItem_('jm-chrono', 'chrono', '🕐 Chronology', 'full timeline');
     }
     return out;
@@ -2978,6 +3009,16 @@
     document.getElementById('defect-list').innerHTML = renderJobList(state.jobs.defect, 'defect');
   }
 
+  // ------------------------------------------------------------ TAB 5: test print
+  // The office posts the jobsheet ("print the front only, I want to check
+  // it") → the factory prints the sample and takes its picture → Done. That
+  // picture is ALSO kept at full camera quality for the customer to judge.
+  function renderTest() {
+    document.getElementById('test-list').innerHTML = renderJobList(state.jobs.test, 'test');
+  }
+  /** Drive page of the untouched camera picture — opens outside the app. */
+  function origUrl_(id) { return 'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view'; }
+
   /** Small progress ring for the Completed tile. */
   function ringSvg_(done, pending) {
     var total = done + pending;
@@ -3227,7 +3268,7 @@
       (j.tab === 'defect' && j.alsoTab ? ' · ➡️ also on ' + ALSO_LABEL[j.alsoTab] : '') + '</div>';
     // FULL problem history — every report + solved cycle, chronological
     // (shown on done cards too: a typed problem can be raised any time)
-    if (j.tab === 'delivery' || j.tab === 'postage' || j.tab === 'defect') {
+    if (j.tab === 'delivery' || j.tab === 'postage' || j.tab === 'defect' || j.tab === 'test') {
       html += probHistoryHtml_(j);
     }
 
@@ -3257,6 +3298,15 @@
             ' · ' + fmtDT(j.deliveredAt) + '</span></div></div>';
         } else {
           html += '<button class="btn green small" style="margin-top:8px" onclick="openDeliv(\'' + j.id + '\')">📦 Delivered? Tap to confirm</button>';
+        }
+      }
+      // 🧪 TEST PRINT: the picture exactly as the camera took it
+      if (j.tab === 'test') {
+        if (j.proofOrigId) {
+          html += '<a class="orig-link" target="_blank" rel="noopener" href="' + origUrl_(j.proofOrigId) +
+            '">🖼️ Open FULL-QUALITY photo (for the customer)</a>';
+        } else if (j.proofUploading || pendingFor_(j.id, 'orig') || j.origUploading) {
+          html += '<div class="orig-link wait">📤 Full-quality photo uploading — keep the app open</div>';
         }
       }
       html += '<div class="spacer"></div>';
@@ -3444,10 +3494,10 @@
     closeResetMenu();
     askConfirm('⚠️ Wipe ALL jobs in ALL tabs — finished AND unfinished? (You can UNDO from the Reset menu.)',
       '🧹 Yes, RESET ALL', function () {
-        state.jobs = { want: [], delivery: [], postage: [], defect: [] };
-        ['want', 'delivery', 'postage', 'defect'].forEach(saveJobsCache);
+        state.jobs = { want: [], delivery: [], postage: [], defect: [], test: [] };
+        ['want', 'delivery', 'postage', 'defect', 'test'].forEach(saveJobsCache);
         renderAll();
-        renderBadges({ want: 0, delivery: 0, postage: 0, defect: 0 });
+        renderBadges({ want: 0, delivery: 0, postage: 0, defect: 0, test: 0 });
         toast('🔄 Fresh day! All tabs cleared.');
         google.script.run
           .withFailureHandler(function (e) { toast('⚠️ ' + errMsg_(e)); refresh(); })
@@ -3500,7 +3550,7 @@
       };
     }
     function pct(doneN, pendN) { return (doneN + pendN) === 0 ? 0 : Math.round(doneN * 100 / (doneN + pendN)); }
-    var w = split('want'), d = split('delivery'), p = split('postage'), f = split('defect');
+    var w = split('want'), d = split('delivery'), p = split('postage'), f = split('defect'), tp = split('test');
     return (
       statCard_('🔍 Checking',
         [[w.pend, 'Waiting swipe', 'neutral'], [w.got, '❤️ Got It', 'good'], [w.ns, '❌ Not Seen', 'bad']],
@@ -3513,7 +3563,10 @@
         'completed', pct(p.done, p.pend)) +
       statCard_('🚨 Defect',
         [[f.pend, 'Open', 'bad'], [f.done, 'Fixed', 'good'], [f.pend + f.done, 'Total', 'neutral']],
-        'fixed', pct(f.done, f.pend)));
+        'fixed', pct(f.done, f.pend)) +
+      statCard_('🧪 Test',
+        [[tp.pend, 'To print', 'neutral'], [tp.done, 'Printed', 'good'], [tp.pend + tp.done, 'Total', 'neutral']],
+        'printed', pct(tp.done, tp.pend)));
   }
   function renderStats() {
     document.getElementById('stats-body').innerHTML = statsHtml_();
@@ -3693,6 +3746,10 @@
       g('📦 Ready for J&T', '📦 J&T', 'warn', function (j) { return j.status === 'done' && !j.sentAt; }),
       g('✔ Sent to J&T', '✔ Sent', 'good', function (j) { return j.status === 'done' && !!j.sentAt; })
     ];
+    if (tb === 'test') return [
+      g('⏳ To print', '⏳ To print', '', function (j) { return j.status === 'pending'; }),
+      g('✅ Printed', '✅ Printed', 'good', function (j) { return j.status === 'done'; })
+    ];
     return [
       g('⏳ Open', '⏳ Open', '', function (j) { return j.status === 'pending'; }),
       g('✅ Fixed', '✅ Fixed', 'good', function (j) { return j.status === 'done'; })
@@ -3822,9 +3879,9 @@
     }
     return '<div class="pv-month' + cls + (isAdmin() ? ' tap' : '') + '" id="pv-month"' +
       (isAdmin() ? ' onclick="openDefectTarget()"' : '') + '>' +
-      '<div class="n">' + n + '</div>' +
-      '<div class="l">🏭 Production defects<br>' + MONS[m.month] + ' ' + m.year + '</div>' +
-      (line ? '<div class="t">' + line + '</div>' : '') + '</div>';
+      '<div class="n">' + n + '</div><div class="w">' +
+      '<div class="l">🏭 Production defects · ' + MONS[m.month] + ' ' + m.year + '</div>' +
+      (line ? '<div class="t">' + line + '</div>' : '') + '</div></div>';
   }
   /** Admin taps the tally → set / change / remove the monthly limit. */
   function openDefectTarget() {
@@ -3849,7 +3906,7 @@
 
   function renderProdView() {
     // Checking has its own swipe page — the TV shows the production boards
-    ['delivery', 'postage', 'defect'].forEach(function (tb) {
+    ['delivery', 'postage', 'defect', 'test'].forEach(function (tb) {
       var jobs = state.jobs[tb].slice();
       // problem jobs first inside each group, then the most URGENT Ready-by
       // first (no deadline last), then newest — the same order as the phone
@@ -3883,7 +3940,7 @@
     // then SOLVED (green — click to see the solved picture)
     var probs = problemJobs();
     var solvedJobs = [];
-    ['want', 'delivery', 'postage', 'defect'].forEach(function (tb) {
+    ['want', 'delivery', 'postage', 'defect', 'test'].forEach(function (tb) {
       state.jobs[tb].forEach(function (j) { if (j.problem === 'printed') solvedJobs.push(j); });
     });
     var ph = '<div class="pv-count">🚨 Balance <b>' + probs.length + '</b> · ✅ Solved <b>' + solvedJobs.length + '</b></div>';
@@ -4024,7 +4081,7 @@
     doHistorySearch();
   });
 
-  var TAB_EMOJI = { want: '🔍 Checking', delivery: '🚚 Delivery', postage: '📦 Postage', defect: '🚨 Defect' };
+  var TAB_EMOJI = { want: '🔍 Checking', delivery: '🚚 Delivery', postage: '📦 Postage', defect: '🚨 Defect', test: '🧪 Test' };
 
   function historyCard(j, withRestore) {
     var status;
@@ -4143,7 +4200,7 @@
   function askClearDone() {
     askConfirm('Clear FINISHED work only? Jobs with the big ✔ (Delivered / Sent to J&T), fixed defects and ❤️ Got It jobsheets are archived. Ready-but-not-delivered jobs STAY on the board.',
       '✅ Yes, Clear Done', function () {
-        ['want', 'delivery', 'postage', 'defect'].forEach(function (tb) {
+        ['want', 'delivery', 'postage', 'defect', 'test'].forEach(function (tb) {
           state.jobs[tb] = state.jobs[tb].filter(function (j) {
             var finished = (tb === 'want' && j.status === 'got') ||
               (j.status === 'done' && !waitingSecond_(j));
@@ -4269,6 +4326,33 @@
       gsCall('removeDelivered', [id], function () {}, bgFail);
     });
   }
+  /**
+   * 🧪 TEST PRINT proof: the file EXACTLY as the camera made it — the
+   * customer judges the print from it, so it is not shrunk like every other
+   * photo. Only a file too big to send in one go (or a format Drive would
+   * not show) is re-saved, at full size and top quality.
+   */
+  var ORIG_MAX_BYTES = 9 * 1024 * 1024;
+  function readOriginal_(file, cb) {
+    var reader = new FileReader();
+    reader.onerror = function () { cb(null); };
+    reader.onload = function (e) {
+      var url = String(e.target.result || '');
+      var mime = (url.match(/^data:([^;,]+)/) || [])[1] || 'image/jpeg';
+      var asIs = { b64: url.split(',')[1] || '', mime: mime };
+      if (file.size <= (window.__ORIG_MAX || ORIG_MAX_BYTES) && /^image\/(jpeg|png|webp|heic|heif)$/.test(mime)) { cb(asIs); return; }
+      var im = new Image();
+      im.onerror = function () { cb(asIs); };
+      im.onload = function () {
+        var c = document.createElement('canvas');
+        c.width = im.width; c.height = im.height;
+        c.getContext('2d').drawImage(im, 0, 0);
+        cb({ b64: c.toDataURL('image/jpeg', 0.95).split(',')[1], mime: 'image/jpeg' });
+      };
+      im.src = url;
+    };
+    reader.readAsDataURL(file);
+  }
   function proofPicked(input) {
     if (!input.files || !input.files[0]) return;
     var id = state.proofJobId;
@@ -4276,7 +4360,17 @@
     var sb = state.sentBus;
     state.sentBus = false;
     var jobTab = state.tab;
-    compressImage(input.files[0], function (img) {
+    var file = input.files[0];
+    var j0 = findJob(id);
+    var wantOrig = !!(j0 && j0.tab === 'test' && !sb);
+    compressImage(file, function (img) {
+      if (wantOrig) readOriginal_(file, function (orig) { proofGo_(id, redo, sb, jobTab, img, orig && orig.b64 ? orig : null); });
+      else proofGo_(id, redo, sb, jobTab, img, null);
+    });
+    input.value = '';
+  }
+  function proofGo_(id, redo, sb, jobTab, img, orig) {
+    (function () {
       // NON-BLOCKING: update the screen instantly, upload in the background
       var j = findJob(id);
       var tempKey = 'localproof-' + (++localSeq);
@@ -4291,9 +4385,16 @@
           saveJobsCache('postage');
         } else if (!redo) { j.status = 'done'; j.doneAt = Date.now(); }
         j.proofPhotoId = tempKey; j.proofThumbId = tempKey;
+        j.proofOrigId = ''; // a retake: the old full-quality copy goes with the old picture
         j.proofUploading = true;
         inflightJobs.push(j);
       }
+      // 🧪 the full-quality copy rides behind the proof (it needs the proof to
+      // exist first). It is saved on the device NOW, so it survives a closed app.
+      var pKey = id + ':proof:' + Date.now().toString(36);
+      var oRec = orig ? { key: id + ':orig:' + Date.now().toString(36), kind: 'orig', jobId: id, dep: pKey,
+        at: Date.now(), fn: 'saveProofOriginal', args: [id, orig.b64, orig.mime] } : null;
+      if (oRec) outboxPut_(oRec);
       renderAll(); updateBadgeLocal();
       toast(sb ? '🚌 Sent by bus — moved to Delivery! Proof uploading… 🙏'
         : redo ? '📷 New proof photo uploading… 🙏' : '✅ Done! Proof uploading… 🙏');
@@ -4307,21 +4408,32 @@
           inflightJobs = inflightJobs.filter(function (x) { return x !== j; });
           saveJobsCache(sb ? 'delivery' : jobTab); renderAll();
         }
+        if (oRec) {
+          durable_(oRec, function (r2) {
+            var jj = findJobAll(id);
+            if (jj && r2 && r2.proofOrigId) { jj.proofOrigId = r2.proofOrigId; saveJobsCache(jj.tab); }
+            renderAll();
+            toast('🖼️ Full-quality photo saved');
+          }, function (e2) {
+            toast('⚠️ Full-quality photo not saved: ' + errMsg_(e2)); renderAll();
+          });
+          renderAll(); // the card now says "full-quality photo uploading"
+        }
       };
       var failH = function (e) {   // only on a definitive NO from the server
         if (j) { delete j.proofUploading; inflightJobs = inflightJobs.filter(function (x) { return x !== j; }); }
+        if (oRec) outboxDel_(oRec.key); // no proof → nothing for the full-quality copy to attach to
         toast('⚠️ ' + errMsg_(e)); refresh();
       };
       // The proof goes through the outbox like every photo: it is never
       // thrown away on bad network (it used to be dropped after 3 tries and
       // the job fell back to To Do — staff had to take the photo again).
       durable_({
-        key: id + ':proof:' + Date.now().toString(36), kind: 'proof', jobId: id,
+        key: pKey, kind: 'proof', jobId: id,
         fn: sb ? 'sentBus' : (redo ? 'updateProof' : 'updateStatus'),
         args: (sb || redo) ? [id, img.full, img.thumb] : [id, 'done', img.full, img.thumb, null]
       }, okH, failH, true);
-    });
-    input.value = '';
+    })();
   }
 
   /** Remove the proof photo — the job goes BACK to To Do. Staff AND admin. */
@@ -4330,7 +4442,7 @@
     if (j && (j.uploading || j.proofUploading)) { toast('📤 Still uploading — wait a moment'); return; }
     askConfirm('Remove the proof photo? This job goes BACK to To Do.', '🗑️ Yes, Remove', function () {
       if (j) {
-        j.status = 'pending'; j.doneAt = ''; j.proofPhotoId = ''; j.proofThumbId = '';
+        j.status = 'pending'; j.doneAt = ''; j.proofPhotoId = ''; j.proofThumbId = ''; j.proofOrigId = '';
         saveJobsCache(state.tab);
         renderAll(); updateBadgeLocal();
       }
@@ -4343,7 +4455,7 @@
   // "The factory hasn't received this job" — ❌ Not Seen checks plus
   // Delivery/Postage "Haven't received" reports wait here for the office.
   function findJobAll(id) {
-    var tabs = ['want', 'delivery', 'postage', 'defect'];
+    var tabs = ['want', 'delivery', 'postage', 'defect', 'test'];
     for (var t = 0; t < tabs.length; t++) {
       var list = state.jobs[tabs[t]];
       for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
@@ -4355,7 +4467,7 @@
     state.jobs.want.forEach(function (j) {
       if ((j.status === 'notseen' && j.problem !== 'printed') || j.problem === 'custom') out.push(j);
     });
-    ['delivery', 'postage', 'defect'].forEach(function (t) {
+    ['delivery', 'postage', 'defect', 'test'].forEach(function (t) {
       state.jobs[t].forEach(function (j) {
         if ((j.status === 'pending' &&
           (j.problem === 'reported' || j.problem === 'nosticker' || j.problem === 'nojob')) ||
@@ -4365,7 +4477,7 @@
     out.sort(function (a, b) { return (b.problemAt || b.doneAt || 0) - (a.problemAt || a.doneAt || 0); });
     return out;
   }
-  var PROB_TAB = { want: '🔍 Checking', delivery: '🚚 Delivery', postage: '📦 Postage', defect: '🚨 Defect' };
+  var PROB_TAB = { want: '🔍 Checking', delivery: '🚚 Delivery', postage: '📦 Postage', defect: '🚨 Defect', test: '🧪 Test' };
   function updateProblemBadge() {
     var n = problemJobs().length;
     document.getElementById('problem-btn').textContent = n ? '🚨 Problem (' + n + ')' : '🚨 Problem';
@@ -4675,6 +4787,7 @@
     var pair = isPairMode();
     var toPostage = state.tab === 'want' && state.upload.nextTab === 'postage';
     document.getElementById('generic-photos').style.display = pair ? 'none' : 'block';
+    document.getElementById('photos-label').textContent = state.tab === 'test' ? '📄 Jobsheet photos' : 'Photos 📸';
     document.getElementById('postage-groups').style.display = pair ? 'block' : 'none';
     document.getElementById('wb-label').textContent =
       state.tab === 'defect' ? '🚨 Defect photos'
@@ -4712,7 +4825,7 @@
     document.getElementById('next-cats').style.display = (isWant && nt === 'delivery') ? 'flex' : 'none';
     document.getElementById('customer-wrap').style.display = (state.tab !== 'want' || goes) ? 'block' : 'none';
     document.getElementById('due-wrap').style.display =
-      (state.tab === 'delivery' || state.tab === 'postage' || (isWant && nt)) ? 'block' : 'none';
+      (state.tab === 'delivery' || state.tab === 'postage' || state.tab === 'test' || (isWant && nt)) ? 'block' : 'none';
     if (state.tab !== 'want' || goes) renderAgentChips();
     document.getElementById('deftype-wrap').style.display = needDefType_() ? 'block' : 'none';
     document.getElementById('deftype-row').querySelectorAll('button').forEach(function (b) {
@@ -4809,7 +4922,8 @@
       want: '🔍 Post New Jobsheet',
       delivery: '🚚 Post Delivery Instruction',
       postage: '📦 Post Airway Bill + Jobsheet',
-      defect: '🚨 Record Defect'
+      defect: '🚨 Record Defect',
+      test: '🧪 Post Test Print'
     };
     document.getElementById('upload-title').textContent =
       state.stickerMode ? '📄 Got sticker, No Job' : (job ? '✏️ Edit Job' : titles[state.tab]);
@@ -4977,7 +5091,7 @@
     // used to silently wipe the customer (→ Unassigned) and the Ready-by
     // date every time a Checking job was edited.
     var nextTab = isWant ? (state.upload.nextTab || '') : '';
-    var hasDue = state.tab === 'delivery' || state.tab === 'postage' || (isWant && nextTab);
+    var hasDue = state.tab === 'delivery' || state.tab === 'postage' || state.tab === 'test' || (isWant && nextTab);
     var dueD = document.getElementById('upload-due-day').value,
         dueM = document.getElementById('upload-due-month').value,
         dueT = document.getElementById('upload-due').value;
@@ -5337,7 +5451,7 @@
   /** The server said a definitive NO — retrying can never help. Everything
       else (no signal, timeout, busy server, lock contention) is retried. */
   function isFatalErr_(e) {
-    return /not found|photo required|bad photo index|max 6 photos|bad status|admin only|only a postage job/i
+    return /not found|photo required|bad photo index|max 6 photos|bad status|admin only|only a postage job|no proof photo|test prints only/i
       .test(errMsg_(e));
   }
 
@@ -5541,6 +5655,7 @@
   state.jobs.delivery = readJobsCache('delivery');
   state.jobs.postage = readJobsCache('postage');
   state.jobs.defect = readJobsCache('defect');
+  state.jobs.test = readJobsCache('test');
   switchTab('want');
   window.__kilang = state; // debugging/test hook
   setInterval(function () {
