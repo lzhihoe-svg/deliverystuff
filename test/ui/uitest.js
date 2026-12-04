@@ -2875,17 +2875,22 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   await openOpts();
   check(await page.locator('#due-wrap').isVisible(), 'a test print can have a Ready-by');
   await page.fill('#upload-note', 'TESTPRINT front only');
+  check(await page.evaluate(() => {
+    const k = document.getElementById('tkind-row').getBoundingClientRect(), t = document.getElementById('tg-row').getBoundingClientRect();
+    const p = document.getElementById('upload-pic').getBoundingClientRect();
+    return k.bottom <= t.top && t.bottom <= p.top;
+  }), 'order: 🧵 Sewing or Picture FIRST, then 📨 Telegram, then Person in charge');
+  await page.click('#btn-submit'); await sleep(300);
+  check(await page.locator('#upload-overlay').isVisible() && (await page.locator('#toast').textContent()).indexOf('Sewing or') >= 0,
+    'blocked until Sewing or Picture is chosen (asked first)');
+  await page.click('#tkind-row .deftype-btn[data-tkind="sewing"]'); await sleep(80);
   await page.click('#btn-submit'); await sleep(300);
   check(await page.locator('#upload-overlay').isVisible() && (await page.locator('#toast').textContent()).indexOf('Telegram') >= 0,
-    'blocked until Telegram Yes/No is chosen');
+    'then blocked until Telegram Yes/No is chosen');
   await page.click('#tg-row .deftype-btn[data-tg="no"]'); await sleep(80);
   await page.click('#tg-row .deftype-btn[data-tg="yes"]'); await sleep(80);
   check(await page.evaluate(() => Array.from(document.querySelectorAll('#tg-row .deftype-btn.active')).map(b => b.getAttribute('data-tg')).join()) === 'yes',
     'Yes / No is one choice at a time');
-  await page.click('#btn-submit'); await sleep(300);
-  check(await page.locator('#upload-overlay').isVisible() && (await page.locator('#toast').textContent()).indexOf('Sewing or') >= 0,
-    'blocked until Sewing or Picture is chosen');
-  await page.click('#tkind-row .deftype-btn[data-tkind="sewing"]'); await sleep(80);
   await page.fill('#upload-pic', 'Zhi Hoe');
   await page.click('#btn-submit'); await sleep(1100);
   check(await page.evaluate(() => {
@@ -2900,7 +2905,8 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   check((await tp_tCard.count()) === 1 && (await tp_tCard.locator('.btn.green').textContent()).indexOf('Take Proof Photo') >= 0, 'card shows with "Done! Take Proof Photo"');
   check((await page.locator('#badge-test').textContent()) === '1', 'red badge counts the waiting test print');
   check((await tp_tCard.locator('.chip.tg-yes').count()) === 1 && (await tp_tCard.locator('.chip.tkind').textContent()).indexOf('Sewing') >= 0 &&
-    (await tp_tCard.locator('.chip.pic').textContent()).indexOf('Zhi Hoe') >= 0, 'card chips: 📨 Telegram: YES · 🧵 Sewing · 🧑‍💼 Zhi Hoe');
+    (await tp_tCard.locator('.chip.pic').textContent()).indexOf('Zhi Hoe') >= 0 &&
+    (await tp_tCard.locator('.chip-row .chip').first().textContent()).indexOf('Sewing') >= 0, 'card chips: 🧵 Sewing first · 📨 Telegram: YES · 🧑‍💼 Zhi Hoe');
   check((await tp_tCard.locator('.tg-line').count()) === 1, 'card tells the worker: ALSO upload the printed photo to Telegram');
   check((await tp_tCard.locator('.photo-pair .lbl').nth(1).textContent()).indexOf('Printed') >= 0 &&
     (await tp_tCard.locator('.lost-photo.waiting').textContent()).indexOf('No printed photo yet') >= 0, 'card shows 📄 Jobsheet | 🖨️ Printed (still empty)');

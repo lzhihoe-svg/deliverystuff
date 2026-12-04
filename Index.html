@@ -1179,15 +1179,15 @@
     <!-- 🧪 A Test print (posted on the Test page, or a check that goes to Test):
          what the factory must do with it, and who looks after the customer -->
     <div id="test-wrap" style="display:none">
-      <label>📨 Upload to Telegram?</label>
-      <div class="deftype-row slim" id="tg-row">
-        <button type="button" class="deftype-btn" data-tg="yes">✅ Yes</button>
-        <button type="button" class="deftype-btn" data-tg="no">🚫 No</button>
-      </div>
       <label>🧪 Sewing or Picture?</label>
       <div class="deftype-row slim" id="tkind-row">
         <button type="button" class="deftype-btn" data-tkind="sewing">🧵 Sewing</button>
         <button type="button" class="deftype-btn" data-tkind="picture">📷 Picture</button>
+      </div>
+      <label>📨 Upload to Telegram?</label>
+      <div class="deftype-row slim" id="tg-row">
+        <button type="button" class="deftype-btn" data-tg="yes">✅ Yes</button>
+        <button type="button" class="deftype-btn" data-tg="no">🚫 No</button>
       </div>
       <label>🧑‍💼 Person in charge <span style="font-weight:600;color:var(--muted);font-size:12px">— who looks after this customer (optional)</span></label>
       <input type="text" id="upload-pic" maxlength="40" list="pic-list" placeholder="Example: Zhi Hoe" autocomplete="off">
@@ -4963,13 +4963,13 @@
     });
     document.getElementById('pic-list').innerHTML = h;
   }
-  /** 🧪 chips for a Test print: Telegram yes/no · Sewing/Picture · person in charge. */
+  /** 🧪 chips for a Test print: Sewing/Picture · Telegram yes/no · person in charge. */
   function testChips_(j) {
     var h = '';
-    if (j.telegram === 'yes') h += '<span class="chip tg-yes">📨 Telegram: YES</span> ';
-    else if (j.telegram === 'no') h += '<span class="chip tg-no">📨 Telegram: no</span> ';
     if (j.testKind === 'sewing') h += '<span class="chip tkind">🧵 Sewing</span> ';
     else if (j.testKind === 'picture') h += '<span class="chip tkind">📷 Picture</span> ';
+    if (j.telegram === 'yes') h += '<span class="chip tg-yes">📨 Telegram: YES</span> ';
+    else if (j.telegram === 'no') h += '<span class="chip tg-no">📨 Telegram: no</span> ';
     if (j.pic) h += '<span class="chip pic">🧑‍💼 ' + esc(j.pic) + '</span> ';
     return h;
   }
@@ -5223,7 +5223,7 @@
     var testKind = isTestPost ? (state.upload.testKind || '') : '';
     var pic = isTestPost ? document.getElementById('upload-pic').value.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
     if (isTestPost && !state.editing && (!telegram || !testKind)) {
-      toast(!telegram ? '📨 Choose: upload to Telegram — Yes or No' : '🧪 Choose: 🧵 Sewing or 📷 Picture');
+      toast(!testKind ? '🧪 Choose: 🧵 Sewing or 📷 Picture' : '📨 Choose: upload to Telegram — Yes or No');
       document.getElementById('test-wrap').scrollIntoView({ block: 'center' });
       return;
     }
