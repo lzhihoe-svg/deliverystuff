@@ -2271,15 +2271,6 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   check(tally0 >= 1 && bn && bn.n === String(tally0), 'Defect column shows this month\'s count (' + tally0 + ')');
   check(bn.all === bn.n + 'Production defects', 'the bar shows ONLY the number and "Production defects" — nothing else ("' + bn.all + '")');
   check(await page.evaluate(() => getComputedStyle(document.querySelector('#pv-month .l')).textTransform) === 'uppercase', 'shown in capitals: PRODUCTION DEFECTS');
-  const tvFold0 = await page.evaluate(() => {
-    const h = document.getElementById('pv-test').parentElement, d = document.getElementById('pv-defect').parentElement.getBoundingClientRect();
-    const col = h.closest('.pv-col').getBoundingClientRect();
-    return { jobs: window.__kilang.jobs.test.length, folded: h.classList.contains('collapsed'), hh: h.getBoundingClientRect().height,
-      listShown: getComputedStyle(document.getElementById('pv-test')).display !== 'none', dh: d.height, colH: col.height };
-  });
-  check(tvFold0.jobs === 0 && tvFold0.folded && !tvFold0.listShown && tvFold0.hh < 60,
-    '🧪 Test has nothing → it folds down to its title bar (' + Math.round(tvFold0.hh) + 'px)');
-  check(tvFold0.dh > tvFold0.colH - tvFold0.hh - 20, '…and Defect takes the rest of the column (' + Math.round(tvFold0.dh) + ' of ' + Math.round(tvFold0.colH) + 'px)');
   check(bn.fits, 'the tally fits inside the Defect column');
   check(bn.cls.indexOf('tap') < 0 && bn.t === '', 'staff: no limit yet → just the number, not tappable');
   await page.evaluate(() => openDefectTarget()); await sleep(200);
@@ -2350,32 +2341,45 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   check(await page.evaluate(() => !window.__mockdb.defectTarget) && bn.tip.indexOf('— limit') < 0 && !/ ok| warn| over/.test(bn.cls), 'empty box → limit removed (plain bar again)');
   await page.evaluate(r => { setRole(r, r === 'admin' ? '1234' : ''); renderProdView(); }, tallyRole); await sleep(300);
 
-  // 👁️ SIMPLE VIEW — Problems column folds away, other three widen
-  check((await page.locator('#pv-simple-btn').textContent()).indexOf('Simple view') >= 0,
-    'TV header has a 👁️ Simple view button');
-  await page.click('#pv-simple-btn'); await sleep(250);
-  check(!await page.locator('#pv-col-problems').isVisible() &&
-    !await page.locator('#pv-statsbar .pv-sb.prob').isVisible(),
-    'Simple view hides the Problems column AND its stats tile');
-  check(await page.evaluate(() => {
-    const cols = getComputedStyle(document.querySelector('#prodview .pv-grid')).gridTemplateColumns.split(' ');
-    const w = cols.map(parseFloat);
-    return cols.length === 3 && Math.abs(w[0] - w[1]) < 2 && w[2] > 0 && w[2] < w[0];
-  }), 'the three columns re-fit the full width (40/40/20)');
-  check((await page.locator('#pv-simple-btn').textContent()).indexOf('Full view') >= 0,
-    'button now offers 🚨 Full view');
+  // 📺 VIEW A / VIEW B — same four-column board, the 4th column changes
+  const pvViewCols = () => page.evaluate(() => {
+    const vis = e => !!e && getComputedStyle(e).display !== 'none';
+    const grid = getComputedStyle(document.querySelector('#prodview .pv-grid')).gridTemplateColumns.split(' ').map(parseFloat);
+    return {
+      heads: Array.from(document.querySelectorAll('#prodview .pv-grid > .pv-col')).filter(vis).map(c => c.querySelector('h3').textContent.replace(/[^A-Za-z]/g, '')),
+      tiles: Array.from(document.querySelectorAll('#pv-statsbar .pv-sb')).filter(vis).map(c => c.querySelector('h4').textContent.replace(/[^A-Za-z]/g, '')),
+      grid: grid, a: document.getElementById('pv-view-a').classList.contains('active'), b: document.getElementById('pv-view-b').classList.contains('active'),
+      aligned: Array.from(document.querySelectorAll('#prodview .pv-grid > .pv-col')).filter(vis).every((c, i) => {
+        const t = Array.from(document.querySelectorAll('#pv-statsbar .pv-sb')).filter(vis)[i];
+        return t && Math.abs(t.getBoundingClientRect().left - c.getBoundingClientRect().left) < 2 && Math.abs(t.getBoundingClientRect().width - c.getBoundingClientRect().width) < 2;
+      })
+    };
+  });
+  check((await page.locator('#pv-simple-btn').count()) === 0 && (await page.locator('#pv-view-a').count()) === 1 && (await page.locator('#pv-view-b').count()) === 1,
+    'TV header has two buttons — View A and View B (Simple view is gone)');
+  let pvVc = await pvViewCols();
+  check(pvVc.a && !pvVc.b && pvVc.heads.join() === 'Delivery,Postage,Defect,Problems', 'View A (default): Delivery · Postage · Defect · Problems');
+  check(pvVc.tiles.join() === 'Delivery,Postage,Defect,Problems' && pvVc.aligned, 'the top strip shows the same four, each tile above its column');
+  check(pvVc.grid.length === 4 && Math.abs(pvVc.grid[0] - pvVc.grid[1]) < 2 && Math.abs(pvVc.grid[2] - pvVc.grid[3]) < 2 &&
+    Math.abs(pvVc.grid[0] / (pvVc.grid[0] + pvVc.grid[1] + pvVc.grid[2] + pvVc.grid[3]) - 0.315) < 0.012,
+    'Delivery and Postage are 10% narrower (31.5% each), Defect and Problems wider (18.5% each)');
+  await page.click('#pv-view-b'); await sleep(300);
+  pvVc = await pvViewCols();
+  check(pvVc.b && !pvVc.a && pvVc.heads.join() === 'Delivery,Postage,Defect,Test', 'View B: Delivery · Postage · Defect · Test (Test replaces Problems)');
+  check(pvVc.tiles.join() === 'Delivery,Postage,Defect,Test' && pvVc.aligned, 'the top strip follows: a Test tile where Problems was');
+  check(pvVc.grid.length === 4 && Math.abs(pvVc.grid[2] - pvVc.grid[3]) < 2, 'same four-column widths in View B');
+  check(!await page.locator('#pv-col-problems').isVisible() && await page.locator('#pv-col-test').isVisible(), 'Problems column hidden, Test column shown');
   // the choice survives closing and reopening the TV
   await page.evaluate(() => closeProdView()); await sleep(200);
   await viaMenu('#prodview-btn'); await sleep(400);
-  check(!await page.locator('#pv-col-problems').isVisible(), 'Simple view is remembered on reopen');
-  await page.click('#pv-simple-btn'); await sleep(250);
-  check(await page.locator('#pv-col-problems').isVisible() &&
-    await page.evaluate(() => getComputedStyle(document.querySelector('#prodview .pv-grid')).gridTemplateColumns.split(' ').length === 4),
-    'Full view brings the Problems column back (4 columns again)');
+  check((await pvViewCols()).heads[3] === 'Test', 'View B is remembered on reopen');
+  await page.click('#pv-view-a'); await sleep(300);
+  pvVc = await pvViewCols();
+  check(pvVc.a && pvVc.heads.join() === 'Delivery,Postage,Defect,Problems', 'View A brings the Problems column back');
   check(await page.locator('#prodview').isVisible(), 'production view opens full screen');
-  check((await page.locator('#prodview .pv-col').count()) === 4,
+  check((await page.locator('#prodview .pv-col:visible').count()) === 4,
     '4 columns: Delivery · Postage · Defect · Problems (Checking removed)');
-  check((await page.locator('#pv-statsbar .pv-sb').count()) === 4,
+  check((await page.locator('#pv-statsbar .pv-sb:visible').count()) === 4,
     'the 📊 stats bar has one tile per column, aligned above it');
   check(/\d{1,2}:\d{2}\s(AM|PM)/.test(await page.locator('#pv-time').textContent()),
     'a BIG live clock ticks in the header');
@@ -3046,31 +3050,32 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
     (await tp_cCard.locator('.chip.pic').textContent()).indexOf('Bob') >= 0 && (await tp_cCard.textContent()).indexOf('passed check') >= 0,
     'it shows on the Test page: passed check · Telegram reminder · 🧑‍💼 Bob');
 
-  // 📺 the TV: Defect column split in two, strip shorter
+  // 📺 the TV: Test is its own column in View B; View A flags waiting test prints
   await page.setViewportSize({ width: 1600, height: 900 }); await sleep(200);
-  await page.evaluate(() => openProdView()); await sleep(700);
+  await page.evaluate(() => { setPvView('a'); openProdView(); }); await sleep(700);
+  check(!await page.locator('#pv-col-test').isVisible() && await page.locator('#pv-view-b-cnt').isVisible() &&
+    Number(await page.locator('#pv-view-b-cnt').textContent()) >= 1, 'View A: no Test column, but the View B button shows how many test prints are waiting');
+  await page.click('#pv-view-b'); await sleep(500);
   const tp_tv = await page.evaluate(() => {
-    const d = document.getElementById('pv-defect').parentElement.getBoundingClientRect();
-    const t = document.getElementById('pv-test').parentElement.getBoundingClientRect();
-    const col = document.getElementById('pv-defect').closest('.pv-col');
-    const sb = Array.from(document.querySelectorAll('#pv-statsbar .pv-sb')).map(e => Math.round(e.getBoundingClientRect().height));
-    return { same: col === document.getElementById('pv-test').closest('.pv-col'), dh: d.height, th: t.height, below: t.top >= d.bottom - 1,
-      w: Math.abs(d.width - t.width) < 1, head: document.getElementById('pv-test').parentElement.querySelector('h3').textContent,
+    const d = document.getElementById('pv-defect').closest('.pv-col').getBoundingClientRect();
+    const t = document.getElementById('pv-col-test').getBoundingClientRect();
+    const sb = Array.from(document.querySelectorAll('#pv-statsbar .pv-sb')).filter(e => getComputedStyle(e).display !== 'none').map(e => Math.round(e.getBoundingClientRect().height));
+    return { right: t.left >= d.right - 1, sameH: Math.abs(d.height - t.height) < 2, sameW: Math.abs(d.width - t.width) < 2,
+      rounded: parseFloat(getComputedStyle(document.getElementById('pv-col-test')).borderTopLeftRadius) >= 12,
       card: Array.from(document.querySelectorAll('#pv-test .pv-card2')).some(c => c.textContent.indexOf('TEST JERSEY') >= 0),
       cnt: document.querySelector('#pv-test .pv-count').textContent, sb: sb,
-      scrollD: getComputedStyle(document.getElementById('pv-defect')).overflowY, scrollT: getComputedStyle(document.getElementById('pv-test')).overflowY };
+      tile: (document.querySelector('#pv-statsbar .pv-sb.test') || {}).textContent || '',
+      imgs: Array.from(document.querySelectorAll('#pv-test img[data-img]')).every(i => i.getAttribute('data-vis') === '1') };
   });
-  check(tp_tv.same && tp_tv.below && tp_tv.w && tp_tv.head.indexOf('Test') >= 0, 'TV: 🧪 Test sits UNDER 🚨 Defect in the same column');
-  check(await page.evaluate(() => !document.getElementById('pv-test').parentElement.classList.contains('collapsed')), 'Test has a job → its half is open again');
-  check(Math.abs(tp_tv.dh - tp_tv.th) <= 6, 'the column is split in half (' + Math.round(tp_tv.dh) + 'px / ' + Math.round(tp_tv.th) + 'px)');
-  check(tp_tv.scrollD === 'auto' && tp_tv.scrollT === 'auto', 'each half scrolls on its own');
-  check(tp_tv.card && tp_tv.cnt.indexOf('To print') >= 0, 'the test print shows in the Test half with its own counts');
-  check(tp_tv.sb.every(h => h <= 47 && h >= 40) && new Set(tp_tv.sb).size === 1, 'top strip is ~15% shorter (' + tp_tv.sb[0] + 'px, was 54px), all tiles equal');
+  check(tp_tv.right && tp_tv.sameH && tp_tv.sameW && tp_tv.rounded, 'View B: 🧪 Test is a full column of its own, right of Defect, same size, rounded header');
+  check(tp_tv.card && tp_tv.cnt.indexOf('To print') >= 0 && tp_tv.imgs, 'the test print shows in it with its own counts (pictures loading)');
+  check(tp_tv.tile.indexOf('To print') >= 0 && tp_tv.tile.indexOf('Printed') >= 0, 'top strip Test tile: To print / Printed');
+  check(tp_tv.sb.length === 4 && tp_tv.sb.every(h => h <= 47 && h >= 40) && new Set(tp_tv.sb).size === 1, 'top strip is ~15% shorter (' + tp_tv.sb[0] + 'px, was 54px), all tiles equal');
   check(await page.evaluate(() => Array.from(document.querySelectorAll('#pv-statsbar .pv-nb')).every(e => e.scrollWidth <= e.clientWidth + 1 &&
     e.getBoundingClientRect().bottom <= e.closest('.pv-sb').getBoundingClientRect().bottom + 0.5)), 'no number is clipped in the shorter strip');
   check(await page.evaluate(() => { const h = document.getElementById('pv-month').getBoundingClientRect().height; return h <= 60 && h >= 40; }),
     'the defect tally is the compact half-height bar');
-  await page.evaluate(() => closeProdView()); await sleep(200);
+  await page.evaluate(() => { setPvView('a'); closeProdView(); }); await sleep(200);
   await page.setViewportSize({ width: 390, height: 740 }); await sleep(250);
   // tidy up
   await page.evaluate(() => {

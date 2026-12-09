@@ -585,9 +585,9 @@
   }
   .pv-nb { flex: 0 0 auto; }
   /* the slim Defect + Problems tiles pack tighter so both numbers fit */
-  .pv-statsbar .pv-sb:nth-child(3), .pv-statsbar .pv-sb:nth-child(4) { gap: 9px; padding: 4px 10px; }
-  .pv-statsbar .pv-sb:nth-child(3) h4, .pv-statsbar .pv-sb:nth-child(4) h4 { font-size: 12px; }
-  .pv-statsbar .pv-sb:nth-child(3) .pv-nb, .pv-statsbar .pv-sb:nth-child(4) .pv-nb { min-width: 38px; }
+  .pv-statsbar .pv-sb:nth-child(n+3) { gap: 9px; padding: 4px 10px; }
+  .pv-statsbar .pv-sb:nth-child(n+3) h4 { font-size: 12px; }
+  .pv-statsbar .pv-sb:nth-child(n+3) .pv-nb { min-width: 38px; }
   /* KPI: BIG colour-coded number with a small label under it */
   .pv-nb { text-align: center; min-width: 48px; white-space: nowrap; }
   .pv-nb b {
@@ -617,26 +617,18 @@
   }
   /* the slim Defect + Problems columns fit ONE card per row */
   #pv-defect .pv-grid2, #pv-test .pv-grid2, #pv-problems .pv-grid2 { grid-template-columns: 1fr; }
-  /* the Defect column is shared: 🚨 Defect on the top half, 🧪 Test prints
-     on the bottom half — each half scrolls on its own */
-  .pv-col.pv-split { background: transparent; box-shadow: none; border-radius: 0; overflow: visible; gap: 10px; }
-  /* each half is its own rounded card, so the Test header curves like the rest */
-  .pv-half {
-    flex: 1 1 0; min-height: 0; display: flex; flex-direction: column;
-    background: #fff; border-radius: 16px; box-shadow: var(--shadow); overflow: hidden;
-  }
   .pv-col h3.pv-h-test { background: linear-gradient(135deg, #1e40af, #3b82f6); }
-  /* nothing to test-print → the Test half folds down to its title bar and
-     Defect gets the whole column; it opens again by itself when a job arrives */
-  .pv-half.collapsed { flex: 0 0 auto; }
-  .pv-half.collapsed .pv-list { display: none; }
-  .pv-half.collapsed h3::after { content: ' · nothing'; font-weight: 600; text-transform: none; letter-spacing: 0; opacity: .85; }
   .pv-col h3.pv-h-prob { background: linear-gradient(135deg, #b91c1c, #dc2626); }
-  /* 👁️ SIMPLE VIEW — the Problems column folds away; Delivery, Postage and
-     Defect widen to fill the whole TV (problem jobs still show 🚨 on their
-     own cards inside those columns) */
-  .pv.simple .pv-statsbar, .pv.simple .pv-grid { grid-template-columns: 36fr 36fr 28fr; }
-  .pv.simple #pv-col-problems, .pv.simple .pv-sb.prob { display: none; }
+  /* 📺 TWO VIEWS of the same board, same four-column grid:
+       View A = Delivery · Postage · Defect · 🚨 Problems
+       View B = Delivery · Postage · Defect · 🧪 Test   (Test takes the Problems place) */
+  #pv-col-test, .pv-sb.test { display: none; }
+  .pv.viewb #pv-col-problems, .pv.viewb .pv-sb.prob { display: none; }
+  .pv.viewb #pv-col-test, .pv.viewb .pv-sb.test { display: flex; }
+  .pv-sb.test { border: 1.5px solid #bfdbfe; }
+  .pv-view-btn.active { background: linear-gradient(135deg, var(--lime), var(--green)); color: #16200a; box-shadow: 0 4px 12px rgba(101,163,13,.35); }
+  .pv-view-btn .cnt { display: inline-block; margin-left: 5px; background: var(--red); color: #fff; border-radius: 999px;
+    font-size: 11px; font-weight: 800; min-width: 18px; line-height: 18px; padding: 0 5px; }
   .pv-card2 { cursor: pointer; }
   /* click a TV card → its detail card (above the TV, below the viewer) */
   #pvd-overlay { z-index: 65; }
@@ -1429,7 +1421,8 @@
     <div class="pv-title">🏭 ARA<span style="color:var(--green)">MEGA</span> — PRODUCTION</div>
     <div class="pv-clock"><div class="t" id="pv-time"></div><div class="d" id="pv-date"></div></div>
     <div class="pv-upd" id="pv-upd"></div>
-    <button class="role-btn" id="pv-simple-btn" onclick="togglePvSimple()">👁️<span class="pv-btn-lbl"> Simple view</span></button>
+    <button class="role-btn pv-view-btn" id="pv-view-a" onclick="setPvView('a')"><span class="pv-btn-lbl">View </span>A</button>
+    <button class="role-btn pv-view-btn" id="pv-view-b" onclick="setPvView('b')"><span class="pv-btn-lbl">View </span>B<span class="cnt" id="pv-view-b-cnt" style="display:none"></span></button>
     <button class="role-btn" id="pv-refresh" onclick="refresh()">🔄 Refresh</button>
     <button class="x-close" style="position:static" onclick="closeProdView()">✕</button>
   </div>
@@ -1437,12 +1430,10 @@
   <div class="pv-grid">
     <div class="pv-col"><h3>🚚 Delivery</h3><div class="pv-list" id="pv-delivery"></div></div>
     <div class="pv-col"><h3>📦 Postage</h3><div class="pv-list" id="pv-postage"></div></div>
-    <!-- one column, two boards: Defect on top, Test prints underneath -->
-    <div class="pv-col pv-split">
-      <div class="pv-half"><h3>🚨 Defect</h3><div class="pv-list" id="pv-defect"></div></div>
-      <div class="pv-half"><h3 class="pv-h-test">🧪 Test</h3><div class="pv-list" id="pv-test"></div></div>
-    </div>
+    <div class="pv-col"><h3>🚨 Defect</h3><div class="pv-list" id="pv-defect"></div></div>
     <div class="pv-col" id="pv-col-problems"><h3 class="pv-h-prob">🚨 Problems</h3><div class="pv-list" id="pv-problems"></div></div>
+    <!-- View B: 🧪 Test takes the Problems column's place -->
+    <div class="pv-col" id="pv-col-test"><h3 class="pv-h-test">🧪 Test</h3><div class="pv-list" id="pv-test"></div></div>
   </div>
 </div>
 
@@ -3662,26 +3653,25 @@
   }
   setInterval(pvClockTick_, 1000);
 
-  /** 👁️ Simple view: hide the Problems column, widen the other three.
-      The choice is remembered per device — the TV stays how it was set. */
-  function applyPvSimple_() {
-    var on = false;
-    try { on = localStorage.getItem('kilangPvSimple') === '1'; } catch (e) {}
-    document.getElementById('prodview').classList.toggle('simple', on);
-    document.getElementById('pv-simple-btn').innerHTML = on
-      ? '🚨<span class="pv-btn-lbl"> Full view</span>'
-      : '👁️<span class="pv-btn-lbl"> Simple view</span>';
+  /** 📺 View A (… + Problems) or View B (… + Test). The choice is
+      remembered per device — the TV stays how it was set. */
+  function pvView_() {
+    try { return localStorage.getItem('kilangPvView') === 'b' ? 'b' : 'a'; } catch (e) { return 'a'; }
   }
-  function togglePvSimple() {
-    try {
-      var on = localStorage.getItem('kilangPvSimple') === '1';
-      localStorage.setItem('kilangPvSimple', on ? '0' : '1');
-    } catch (e) {}
-    applyPvSimple_();
+  function applyPvView_() {
+    var v = pvView_();
+    document.getElementById('prodview').classList.toggle('viewb', v === 'b');
+    document.getElementById('pv-view-a').classList.toggle('active', v === 'a');
+    document.getElementById('pv-view-b').classList.toggle('active', v === 'b');
+  }
+  function setPvView(v) {
+    try { localStorage.setItem('kilangPvView', v === 'b' ? 'b' : 'a'); } catch (e) {}
+    applyPvView_();
+    renderProdView(); // the column that just appeared loads its pictures
   }
   function openProdView() {
     state.prodView = true;
-    applyPvSimple_();
+    applyPvView_();
     renderProdView();
     pvClockTick_();
     document.getElementById('prodview').classList.add('show');
@@ -4007,7 +3997,6 @@
       });
       if (!any) html += '<div class="empty" style="padding:18px 4px;font-size:14px">Nothing</div>';
       document.getElementById('pv-' + tb).innerHTML = html;
-      if (tb === 'test') document.getElementById('pv-test').parentElement.classList.toggle('collapsed', !jobs.length);
     });
     // 🚨 the Problems column — BALANCE (open, red, waiting) on top,
     // then SOLVED (green — click to see the solved picture)
@@ -4048,7 +4037,14 @@
         nb(c('defect', function (j) { return j.status === 'done'; }), 'Fixed', 'good') + '</div>' +
       '<div class="pv-sb prob"><h4>🚨 Problems</h4>' +
         nb(probs.length, 'Balance', 'bad') +
-        nb(solvedJobs.length, 'Solved', 'good') + '</div>';
+        nb(solvedJobs.length, 'Solved', 'good') + '</div>' +
+      '<div class="pv-sb test"><h4>🧪 Test</h4>' +
+        nb(c('test', function (j) { return j.status === 'pending'; }), 'To print', 'amber') +
+        nb(c('test', function (j) { return j.status === 'done'; }), 'Printed', 'good') + '</div>';
+    // test prints waiting while the TV is on View A: say so on the View B button
+    var tWait = c('test', function (j) { return j.status === 'pending'; });
+    var tc = document.getElementById('pv-view-b-cnt');
+    tc.textContent = tWait; tc.style.display = tWait ? 'inline-block' : 'none';
     if (!pvProg.active) {
       document.getElementById('pv-upd').textContent =
         '🔄 Auto-refresh' + (lastSyncAt ? ' · updated ' + fmtTime(lastSyncAt) : ' on');
