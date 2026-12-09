@@ -1710,8 +1710,8 @@ console.log('\n== 🧪 TEST tab: test prints with a full-quality proof ==');
     'and on no other board');
   check(ctx.getCounts().test === 1, 'getCounts knows the Test tab');
   check(all.defectMonth.count === 0, 'a test print is not a defect');
-  check(files[t.photoIds[0]].blob.name.indexOf('Jobsheet 1') >= 0 || String(files[t.photoIds[0]].blob.name).indexOf('Jobsheet') >= 0,
-    'its pictures are filed as Jobsheet pages');
+  check(files[t.photoIds[0]].blob.name.indexOf('Printed 1') >= 0 && files[t.photoIds[1]].blob.name.indexOf('Printed 2') >= 0,
+    'posted on the Test page (no jobsheet): its pictures are filed as Printed 1, Printed 2');
 
   // the full-quality copy needs a proof to belong to
   throws(() => ctx.saveProofOriginal(t.id, B64, 'image/jpeg'), 'no full-quality copy before the proof exists');

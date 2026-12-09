@@ -1202,7 +1202,7 @@
     <div id="generic-photos">
       <label id="photos-label">Photos 📸</label>
       <div class="thumbs" id="upload-thumbs"></div>
-      <button class="photo-btn" onclick="document.getElementById('photos-file').click()">📷 Add Photo(s)</button>
+      <button class="photo-btn" id="photos-add-btn" onclick="document.getElementById('photos-file').click()">📷 Add Photo(s)</button>
       <input type="file" id="photos-file" accept="image/*" multiple onchange="photosPickedG(this, 'main')">
     </div>
 
@@ -3201,8 +3201,6 @@
   /** Postage: how many of the job's photos are Jobsheet pages (rest = Waybill). */
   function jsCountOf(j) {
     var n = Number(j.jsCount || 0);
-    // a Test print posted before the Printed group existed: every photo is a jobsheet page
-    if (n <= 0 && j.tab === 'test') return j.photoIds.length;
     // a real split is TRUSTED as posted — including "every photo is a
     // jobsheet", which is what a Checking job pushed to Postage looks like
     // before its J&T sticker has been added
@@ -3289,8 +3287,11 @@
     } else {
       // a posted split (jsCount) keeps the pair even with ONE photo, so a
       // parcel still waiting for its sticker shows the empty waybill side
-      media = (j.tab === 'test' || ((j.tab === 'postage' || j.tab === 'defect') &&
-               (j.photoIds.length >= 2 || Number(j.jsCount || 0) > 0)))
+      // 🧪 a Test print posted on the Test page is printed photos only (one
+      // carousel); one that came through Checking shows Jobsheet | Printed
+      media = ((j.tab === 'test' && Number(j.jsCount || 0) > 0) ||
+               ((j.tab === 'postage' || j.tab === 'defect') &&
+                (j.photoIds.length >= 2 || Number(j.jsCount || 0) > 0)))
         ? pairHtml(j) : carouselHtml(j);
     }
     // out the door — delivered (any way) or given to J&T: stamp a big green
@@ -4850,7 +4851,11 @@
    * snapped up front and carried forward with the job.
    */
   function isPairMode() {
-    return state.tab === 'postage' || state.tab === 'defect' || state.tab === 'test' ||
+    return state.tab === 'postage' || state.tab === 'defect' ||
+      // 🧪 posted on the Test page = printed photos only, ONE list. Only a
+      // Test job that came through Checking carries jobsheet pages, so only
+      // its Edit window keeps the Jobsheet | Printed pair.
+      (state.tab === 'test' && !!state.editing && Number(state.editing.jsCount || 0) > 0) ||
       (state.tab === 'want' && (state.upload.nextTab === 'postage' || state.upload.nextTab === 'test'));
   }
   /** This post is (or becomes, after ❤️) a 🧪 Test print. */
@@ -4865,7 +4870,8 @@
     var pair = isPairMode();
     var toPostage = state.tab === 'want' && state.upload.nextTab === 'postage';
     document.getElementById('generic-photos').style.display = pair ? 'none' : 'block';
-    document.getElementById('photos-label').textContent = state.tab === 'test' ? '📄 Jobsheet photos' : 'Photos 📸';
+    document.getElementById('photos-label').textContent = state.tab === 'test' ? '🖨️ Printed photos' : 'Photos 📸';
+    document.getElementById('photos-add-btn').textContent = state.tab === 'test' ? '📷 Add Printed Photo(s)' : '📷 Add Photo(s)';
     document.getElementById('postage-groups').style.display = pair ? 'block' : 'none';
     document.getElementById('wb-label').textContent =
       state.tab === 'defect' ? '🚨 Defect photos'
@@ -5204,7 +5210,7 @@
         grp(g).push({ b64: img.full, thumb: img.thumb, g: g }); // g: which group it was picked for
         remaining--;
         if (remaining === 0) { busy(false); renderAllThumbs(); }
-      }, (g === 'wb' && uploadIsTest_()) ? PRINTED_Q : null); // 🖨️ printed samples are kept much sharper
+      }, ((g === 'wb' && uploadIsTest_()) || (g === 'main' && state.tab === 'test')) ? PRINTED_Q : null); // 🖨️ printed samples are kept much sharper
     });
   }
 
@@ -5346,7 +5352,7 @@
       jsCount = state.upload.js.length;
     } else {
       photos = state.upload.photos;
-      if (!photos.length) { toast('Please add a photo first 📸'); return; }
+      if (!photos.length) { toast(state.tab === 'test' ? 'Please add a Printed photo 🖨️' : 'Please add a photo first 📸'); return; }
     }
     if (state.tab === 'delivery' && !state.upload.cat) { toast('Choose delivery method first 🛵🚌🤝'); return; }
     // new posts only: the chooser is hidden while editing, so blocking an

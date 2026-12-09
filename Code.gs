@@ -232,7 +232,7 @@ function photoKind_(tab, jsCount, index) {
     if (index < jsCount) return 'Jobsheet ' + (index + 1);
     return (tab === 'defect' ? 'Defect ' : tab === 'test' ? 'Printed ' : 'Waybill ') + (index - jsCount + 1);
   }
-  if (tab === 'test') return 'Jobsheet ' + (index + 1); // a test print posted with its jobsheet only
+  if (tab === 'test') return 'Printed ' + (index + 1); // posted on the Test page: printed photos only
   return 'Photo ' + (index + 1);
 }
 

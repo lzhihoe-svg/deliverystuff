@@ -2873,21 +2873,26 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   check(await page.locator('#page-test').isVisible() && !await page.locator('#page-defect').isVisible(), 'the Test page opens');
   await page.click('#nav-post'); await sleep(250);
   check((await page.locator('#upload-title').textContent()).indexOf('Test Print') >= 0, "post window titled '🧪 Post Test Print'");
-  check(await page.locator('#postage-groups').isVisible() && !await page.locator('#generic-photos').isVisible() &&
-    (await page.locator('#wb-label').textContent()).indexOf('Printed photos') >= 0 && (await page.locator('#wb-label').textContent()).indexOf('optional') >= 0 &&
-    (await page.locator('#wb-add-btn').textContent()).indexOf('Printed') >= 0, 'two photo groups: 📄 Jobsheet + 🖨️ Printed photos (optional)');
+  check(await page.locator('#generic-photos').isVisible() && !await page.locator('#postage-groups').isVisible() &&
+    (await page.locator('#photos-label').textContent()).indexOf('Printed photos') >= 0 &&
+    (await page.locator('#photos-add-btn').textContent()).indexOf('Add Printed Photo') >= 0,
+    'ONE upload section only: 🖨️ Printed photos (no Jobsheet section)');
+  check((await page.locator('#upload-overlay .photo-btn:visible').count()) === 1, 'exactly one "add photo" button in the window');
   check(!await page.locator('#deftype-wrap').isVisible() && !await page.locator('#next-wrap').isVisible() && !await page.locator('#upload-cat-wrap').isVisible(),
     'no defect / pipeline / delivery-method questions');
   check(await page.locator('#test-wrap').isVisible() && (await page.locator('#tg-row .deftype-btn').count()) === 2 &&
     (await page.locator('#tkind-row .deftype-btn').count()) === 2 && await page.locator('#upload-pic').isVisible(),
     'asks: 📨 Telegram Yes/No · 🧵 Sewing or 📷 Picture · 🧑‍💼 Person in charge');
   check((await page.locator('#test-wrap .deftype-btn.active').count()) === 0, 'nothing pre-chosen');
-  await page.setInputFiles('#js-file', [IMG]); await sleep(700);
   await page.fill('#upload-customer', 'Tina');
   await page.fill('#upload-jobname', 'TEST JERSEY');
   await openOpts();
   check(await page.locator('#due-wrap').isVisible(), 'a test print can have a Ready-by');
   await page.fill('#upload-note', 'TESTPRINT front only');
+  await page.click('#btn-submit'); await sleep(300);
+  check(await page.locator('#upload-overlay').isVisible() && (await page.locator('#toast').textContent()).indexOf('Printed photo') >= 0,
+    'the Printed photo is compulsory — blocked without one');
+  await page.setInputFiles('#photos-file', [IMG]); await sleep(700);
   check(await page.evaluate(() => {
     const k = document.getElementById('tkind-row').getBoundingClientRect(), t = document.getElementById('tg-row').getBoundingClientRect();
     const p = document.getElementById('upload-pic').getBoundingClientRect();
@@ -2908,8 +2913,8 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   await page.click('#btn-submit'); await sleep(1100);
   check(await page.evaluate(() => {
     const j = window.__mockdb.jobs.find(x => x.note === 'TESTPRINT front only');
-    return !!(j && j.tab === 'test' && j.status === 'pending' && j.customer === 'Tina' && j.jobName === 'TEST JERSEY' && j.photoIds.length === 1 && j.jsCount === 1);
-  }), 'saved on the Test board with the jobsheet only (printed photos are optional), waiting to be printed');
+    return !!(j && j.tab === 'test' && j.status === 'pending' && j.customer === 'Tina' && j.jobName === 'TEST JERSEY' && j.photoIds.length === 1 && !Number(j.jsCount));
+  }), 'saved on the Test board with its printed photo (no jobsheet pages)');
   check(await page.evaluate(() => {
     const j = window.__mockdb.jobs.find(x => x.note === 'TESTPRINT front only');
     return j.telegram === 'yes' && j.testKind === 'sewing' && j.pic === 'Zhi Hoe';
@@ -2921,8 +2926,8 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
     (await tp_tCard.locator('.chip.pic').textContent()).indexOf('Zhi Hoe') >= 0 &&
     (await tp_tCard.locator('.chip-row .chip').first().textContent()).indexOf('Sewing') >= 0, 'card chips: 🧵 Sewing first · 📨 Telegram: YES · 🧑‍💼 Zhi Hoe');
   check((await tp_tCard.locator('.tg-line').count()) === 1, 'card tells the worker: ALSO upload the printed photo to Telegram');
-  check((await tp_tCard.locator('.photo-pair .lbl').nth(1).textContent()).indexOf('Printed') >= 0 &&
-    (await tp_tCard.locator('.lost-photo.waiting').textContent()).indexOf('No printed photo yet') >= 0, 'card shows 📄 Jobsheet | 🖨️ Printed (still empty)');
+  check((await tp_tCard.locator('.photo-pair').count()) === 0 && (await tp_tCard.locator('.lost-photo').count()) === 0 &&
+    (await tp_tCard.locator('img[data-img]').count()) >= 1, 'card shows the printed photo on its own (no empty Jobsheet / Printed halves)');
   // ✏️ edit: add a printed photo, change the three details
   const tp_role = await page.evaluate(() => window.__kilang.role);
   await page.evaluate(() => setRole('admin', '1234')); await sleep(250);
@@ -2932,18 +2937,20 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
       document.querySelector('#tkind-row .deftype-btn.active').getAttribute('data-tkind') === 'sewing' && document.getElementById('upload-pic').value === 'Zhi Hoe'),
     'Edit opens with the saved Telegram / Sewing / person in charge');
   check((await page.locator('#pic-list option').count()) >= 1, 'names used before are offered for Person in charge');
-  await page.setInputFiles('#wb-file', [IMG2]); await sleep(700);
+  check(await page.locator('#generic-photos').isVisible() && !await page.locator('#postage-groups').isVisible() &&
+    (await page.locator('#upload-thumbs .thumb').count()) === 1, 'Edit shows the same single Printed photos list, with the photo in it');
+  await page.setInputFiles('#photos-file', [IMG2]); await sleep(700);
   await page.click('#tg-row .deftype-btn[data-tg="no"]'); await sleep(80);
   await page.click('#tkind-row .deftype-btn[data-tkind="picture"]'); await sleep(80);
   await page.fill('#upload-pic', 'Mei');
   await page.click('#btn-submit'); await sleep(1000);
   check(await page.evaluate(() => {
     const j = window.__mockdb.jobs.find(x => x.note === 'TESTPRINT front only');
-    return j.telegram === 'no' && j.testKind === 'picture' && j.pic === 'Mei' && j.photoIds.length === 2 && j.jsCount === 1;
-  }), 'Edit saved: Telegram no · Picture · Mei, and a Printed photo added behind the jobsheet');
+    return j.telegram === 'no' && j.testKind === 'picture' && j.pic === 'Mei' && j.photoIds.length === 2 && !Number(j.jsCount);
+  }), 'Edit saved: Telegram no · Picture · Mei, and a second Printed photo added');
   check((await tp_tCard.locator('.chip.tg-no').count()) === 1 && (await tp_tCard.locator('.tg-line').count()) === 0 &&
-    (await tp_tCard.locator('.chip.tkind').textContent()).indexOf('Picture') >= 0 && (await tp_tCard.locator('.lost-photo.waiting').count()) === 0,
-    'card follows: Telegram no (reminder gone) · 📷 Picture · printed photo showing');
+    (await tp_tCard.locator('.chip.tkind').textContent()).indexOf('Picture') >= 0 && (await tp_tCard.locator('.photo-pair').count()) === 0,
+    'card follows: Telegram no (reminder gone) · 📷 Picture · both printed photos in one carousel');
   await page.evaluate(r => setRole(r, r === 'admin' ? '1234' : ''), tp_role); await sleep(250);
   check((await tp_tCard.locator('.orig-link').count()) === 0, 'no full-quality link before the proof');
   // the proof — a "camera" file far bigger than the app's 1100px copy
@@ -3048,6 +3055,14 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   check((await tp_cCard.count()) === 1 && (await tp_cCard.locator('.tg-line').count()) === 1 &&
     (await tp_cCard.locator('.chip.pic').textContent()).indexOf('Bob') >= 0 && (await tp_cCard.textContent()).indexOf('passed check') >= 0,
     'it shows on the Test page: passed check · Telegram reminder · 🧑‍💼 Bob');
+  check((await tp_cCard.locator('.photo-pair .lbl').first().textContent()).indexOf('Jobsheet') >= 0 &&
+    (await tp_cCard.locator('.photo-pair .lbl').nth(1).textContent()).indexOf('Printed') >= 0,
+    'a Test job that came from Checking still shows 📄 Jobsheet | 🖨️ Printed');
+  const tp_role2 = await page.evaluate(() => window.__kilang.role);
+  await page.evaluate(() => { setRole('admin', '1234'); openUpload(window.__mockdb.jobs.find(x => x.note === 'TESTPRINT via check' && x.tab === 'test').id); }); await sleep(450);
+  check(await page.locator('#postage-groups').isVisible() && (await page.locator('#js-thumbs .thumb').count()) === 2 && (await page.locator('#wb-thumbs .thumb').count()) === 1,
+    '…and its Edit window keeps both groups (2 jobsheet + 1 printed)');
+  await page.evaluate(r => { closeUpload(); setRole(r, r === 'admin' ? '1234' : ''); }, tp_role2); await sleep(250);
 
   // 📺 the TV: Test is its own column in View B; View A flags waiting test prints
   await page.setViewportSize({ width: 1600, height: 900 }); await sleep(200);
