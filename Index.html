@@ -613,11 +613,10 @@
     .pv-head { padding: 12px 10px; }
     .pv-statsbar { padding: 10px 10px 0; }
     .pv-grid { padding: 10px 10px 12px; }
-    /* TV / PC: Delivery + Postage 31.5% each, Defect + the 4th column 18.5%
-       each — the two wide columns gave a tenth of their width to the slim
-       ones. (Phones keep 35/35/15/15: there the wide columns are already so
+    /* TV / PC: Delivery + Postage 33% each, Defect + the 4th column 17%
+       each. (Phones keep 35/35/15/15: there the wide columns are already so
        narrow that their cards' buttons would no longer fit.) */
-    .pv-statsbar, .pv-grid { grid-template-columns: 31.5fr 31.5fr 18.5fr 18.5fr; }
+    .pv-statsbar, .pv-grid { grid-template-columns: 33fr 33fr 17fr 17fr; }
   }
   /* the slim Defect + Problems columns fit ONE card per row */
   #pv-defect .pv-grid2, #pv-test .pv-grid2, #pv-problems .pv-grid2 { grid-template-columns: 1fr; }

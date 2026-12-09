@@ -3087,9 +3087,9 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
     const sum = w.reduce((a, b) => a + b, 0);
     return w.map(x => x / sum);
   });
-  check(tp_share.length === 4 && Math.abs(tp_share[0] - 0.315) < 0.012 && Math.abs(tp_share[1] - 0.315) < 0.012 &&
-    Math.abs(tp_share[2] - 0.185) < 0.012 && Math.abs(tp_share[3] - 0.185) < 0.012,
-    'on a TV / PC screen Delivery and Postage are 10% narrower (' + tp_share.map(x => Math.round(x * 1000) / 10 + '%').join(' · ') + ')');
+  check(tp_share.length === 4 && Math.abs(tp_share[0] - 0.33) < 0.008 && Math.abs(tp_share[1] - 0.33) < 0.008 &&
+    Math.abs(tp_share[2] - 0.17) < 0.008 && Math.abs(tp_share[3] - 0.17) < 0.008,
+    'on a TV / PC screen: Delivery 33% · Postage 33% · Defect 17% · 4th column 17% (' + tp_share.map(x => Math.round(x * 1000) / 10 + '%').join(' · ') + ')');
   check(tp_tv.card && tp_tv.cnt.indexOf('To print') >= 0 && tp_tv.imgs, 'the test print shows in it with its own counts (pictures loading)');
   check(tp_tv.tile.indexOf('To print') >= 0 && tp_tv.tile.indexOf('Printed') >= 0, 'top strip Test tile: To print / Printed');
   check(tp_tv.sb.length === 4 && tp_tv.sb.every(h => h <= 47 && h >= 40) && new Set(tp_tv.sb).size === 1, 'top strip is ~15% shorter (' + tp_tv.sb[0] + 'px, was 54px), all tiles equal');
