@@ -16,6 +16,10 @@ function makeEnv() {
   let fileCounter = 0;
   let uuidCounter = 0;
   let lockCount = 0, unlockCount = 0;
+  // Sheet writes are batched in real Apps Script: `dirty` = written but not
+  // yet saved. Releasing the lock while dirty lets the next request read
+  // stale data — count every time that happens.
+  let dirty = false, flushCount = 0, dirtyReleases = 0, onRelease = null;
 
   // sheet factory — the spreadsheet holds NAMED sheets (Jobs + Inventory)
   function makeSheet() {
@@ -30,9 +34,9 @@ function makeEnv() {
       setName() {}, setFrozenRows() {},
       getMaxColumns() { return data.reduce((m, r) => Math.max(m, r.length), 26); },
       insertColumnsAfter() {},
-      appendRow(row) { data.push(row.slice()); },
+      appendRow(row) { dirty = true; data.push(row.slice()); },
       getLastRow() { return data.length; },
-      deleteRow(r) { data.splice(r - 1, 1); },
+      deleteRow(r) { dirty = true; data.splice(r - 1, 1); },
       getRange(r, c, nr, nc) {
         if (nr === undefined) { nr = 1; nc = 1; }
         return {
@@ -47,8 +51,9 @@ function makeEnv() {
             return out;
           },
           getValue() { return this.getValues()[0][0]; },
-          setValue(v) { ensureCell(r, c); data[r - 1][c - 1] = v; },
+          setValue(v) { dirty = true; ensureCell(r, c); data[r - 1][c - 1] = v; },
           setValues(vals) {
+            dirty = true;
             for (let i = 0; i < vals.length; i++)
               for (let j = 0; j < vals[i].length; j++) {
                 ensureCell(r + i, c + j);
@@ -105,10 +110,10 @@ function makeEnv() {
     LockService: {
       getScriptLock: () => ({
         waitLock() { lockCount++; },
-        releaseLock() { unlockCount++; }
+        releaseLock() { unlockCount++; if (dirty) dirtyReleases++; if (onRelease) onRelease(dirty); }
       })
     },
-    SpreadsheetApp: { create: () => ss, openById: () => ss },
+    SpreadsheetApp: { create: () => ss, openById: () => ss, flush: () => { dirty = false; flushCount++; } },
     DriveApp: {
       createFolder: name => makeFolder(name || 'folder1'),
       getFolderById: id => folderReg[id] || makeFolder(id),
@@ -143,7 +148,8 @@ function makeEnv() {
   vm.createContext(ctx);
   const code = fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8');
   vm.runInContext(code, ctx);
-  return { ctx, files, sheetData, folders: folderReg, locks: () => ({ lockCount, unlockCount }) };
+  return { ctx, files, sheetData, folders: folderReg, locks: () => ({ lockCount, unlockCount, flushCount, dirtyReleases }),
+    onRelease: fn => { onRelease = fn; } };
 }
 
 // ---------------------------------------------------------------- tiny test runner
@@ -1412,6 +1418,8 @@ console.log('\n== lock hygiene ==');
   try { env.ctx.deleteJob('ghost', PIN); } catch (e) {}
   const l = env.locks();
   check(l.lockCount === l.unlockCount, 'every lock acquired is released (' + l.lockCount + '/' + l.unlockCount + ')');
+  check(l.dirtyReleases === 0 && l.flushCount >= l.unlockCount,
+    'no lock is released with unsaved sheet writes (' + l.dirtyReleases + ' unsafe releases, ' + l.flushCount + ' saves)');
 }
 
 console.log('\n== history sorting: ✔ out-the-door jobs first, cap 100 ==');
@@ -1827,6 +1835,46 @@ console.log('\n== 🧪 Checking → Test, Printed photos, Telegram / Sewing-Pict
   sheetData.find(r => r[0] === old.id).length = 41;
   const oj = ctx.getAllData().jobs.test.find(j => j.id === old.id);
   check(oj.telegram === '' && oj.testKind === '' && oj.pic === '', 'a 41-column row reads back with the details empty');
+}
+
+console.log('\n== 📸 photos uploaded together: the lock is only released once the write is SAVED ==');
+{
+  // The lost-photo bug: two photos of one job arrive at the same moment. The
+  // second call took the lock while the first one's write was still unsaved,
+  // read the old photo list and saved it back over the first photo.
+  const env = makeEnv();
+  const { ctx, sheetData } = env;
+  const j = ctx.addJob({ tab: 'delivery', category: 'bus', note: '3 photos', customer: 'SN', photos: [B64], thumbs: [B64], clientId: 'cRACE' });
+  let unsafe = 0, seen = [];
+  env.onRelease(isDirty => {
+    if (isDirty) unsafe++;
+    // what the NEXT request would read the instant it gets the lock
+    seen.push(JSON.parse(sheetData.find(r => r[0] === j.id)[4]).filter(Boolean).length + (isDirty ? ' (unsaved)' : ''));
+  });
+  ctx.addPhotoToJob(j.id, 1, B64, B64);
+  ctx.addPhotoToJob(j.id, 2, B64, B64);
+  env.onRelease(null);
+  check(unsafe === 0, 'addPhotoToJob saves its write BEFORE letting the next upload in');
+  check(seen.join() === '2,3', 'the next upload always reads the photo that just landed (' + seen.join(' → ') + ')');
+  check(ctx.getJobs('delivery').find(x => x.id === j.id).photoIds.filter(Boolean).length === 3, 'all 3 photos are on the job');
+
+  // the same guarantee for every other write the app makes
+  const env2 = makeEnv();
+  const c = env2.ctx;
+  const a = c.addJob({ tab: 'want', category: '', note: 'a', customer: 'SN', photos: [B64, B64], thumbs: [B64, B64], jsCount: 1, nextTab: 'postage', alsoDefect: true, defectType: 'production' });
+  const g = c.updateStatus(a.id, 'got', null, null, null);
+  c.updateStatus(g.pushed.id, 'done', B64, B64, null);
+  c.updateProof(g.pushed.id, B64, B64);
+  c.markSentJnt(g.pushed.id);
+  c.reportProblem(g.pushedDefect.id);
+  c.editJob(g.pushedDefect.id, { note: 'x', category: '', photos: c.getJobs('defect')[0].photoIds.map(x => ({ id: x })), jsCount: 1 }, PIN);
+  c.deleteProof(g.pushed.id);
+  c.deleteJob(g.pushed.id, PIN); c.restoreJob(g.pushed.id, PIN);
+  c.alsoSendDefect(c.addJob({ tab: 'defect', category: '', note: 'd', photos: [B64, B64], thumbs: [B64, B64], jsCount: 1 }).id, { tab: 'delivery', category: 'bus' });
+  c.undoSwipe(a.id);
+  c.resetDone(PIN); c.resetAll(PIN); c.undoReset(PIN);
+  const l2 = env2.locks();
+  check(l2.dirtyReleases === 0, 'post, swipe, proof, edit, report, delete, send-on, undo and reset all save before unlocking (' + l2.unlockCount + ' unlocks, 0 unsafe)');
 }
 
 console.log('\n================================');

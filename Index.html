@@ -246,6 +246,12 @@
   .chip.tkind  { background: #fae8ff; color: #86198f; }
   .chip.pic    { background: #ecfccb; color: #3f6212; }
   /* the three test chips sit side by side (cards stack their chips otherwise) */
+  /* 📤 upload log — this device's own record of every upload */
+  .uplog { max-height: 62vh; overflow-y: auto; font-size: 12.5px; line-height: 1.45; }
+  .uplog .row { padding: 6px 2px; border-bottom: 1px solid #e3e7d8; display: flex; gap: 8px; }
+  .uplog .row .at { flex: none; color: var(--muted); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .uplog .row.bad { color: #991b1b; font-weight: 700; }
+  .uplog .row.heal { color: #92400e; font-weight: 700; }
   .chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
   .chip-row .chip { margin-bottom: 0; }
   .tg-line {
@@ -1287,8 +1293,19 @@
     <button class="menu-item" id="history-btn" onclick="closeMenu();openHistory()">🗂️ History &amp; evidence</button>
     <button class="menu-item" id="inventory-btn" onclick="closeMenu();openInventory()">📦 Inventory</button>
     <button class="menu-item" id="prodview-btn" onclick="closeMenu();openProdView()">📺 Production View</button>
+    <button class="menu-item" id="uplog-btn" onclick="closeMenu();openUpLog()">📤 Upload log</button>
     <button class="menu-item warn" id="reset-btn" onclick="closeMenu();askReset()">🧹 Clear / Reset ▾</button>
     <button class="menu-item" id="role-btn" onclick="closeMenu();openRoleModal()">👷 Staff</button>
+  </div>
+</div>
+
+<!-- ================= 📤 UPLOAD LOG (what this device — PC, laptop or phone — sent, retried, re-sent) ================= -->
+<div class="overlay" id="uplog-overlay">
+  <div class="sheet" style="max-width:520px">
+    <button class="x-close" onclick="closeUpLog()">✕</button>
+    <h2>📤 Upload log</h2>
+    <div id="uplog-sum" style="font-size:13px;font-weight:700;margin:-6px 0 8px"></div>
+    <div id="uplog-body" class="uplog"></div>
   </div>
 </div>
 
@@ -2341,6 +2358,7 @@
         renderAll(); renderBadges(res.counts);
         refreshSpin(false);
         syncAfterData();
+        healLost_(askedAt); // 🩹 anything this device sent that is not there? send it again
         if (state.prodView) pvProgTick_(); // data in — now count the photos up to 100%
       })
       .withFailureHandler(function (e) {
@@ -5363,6 +5381,7 @@
           }
           var list = state.jobs[editTab];
           for (var k = 0; k < list.length; k++) if (list[k].id === job.id) { list[k] = job; break; }
+          healForget_(job.id);
           // a check re-labelled AFTER it pushed its Defect job: the server
           // re-labelled that job too — mirror it so the board is right at once
           if (job.tab === 'want' && job.defectJobId) {
@@ -5597,44 +5616,147 @@
     if (front) upWaiting.unshift(w); else upWaiting.push(w);
     upPump_(); updatePill();
   }
+  // ONE photo of a job in the air at a time. Two photos of the same job
+  // arriving together was how one of them got lost (the second call could
+  // overwrite the first one's place in the photo list). Different jobs
+  // still upload side by side.
+  var upJobBusy = {};
   function upPump_() {
-    while (upActive < UP_MAX && upWaiting.length) upRun_(upWaiting.shift());
+    for (var i = 0; i < upWaiting.length && upActive < UP_MAX;) {
+      var w = upWaiting[i];
+      if (w.rec.kind === 'photo' && upJobBusy[w.rec.jobId]) { i++; continue; }
+      upWaiting.splice(i, 1);
+      upRun_(w);
+    }
   }
   function upRun_(w) {
     upActive++; gsBusyStart_();
+    var busyKey = w.rec.kind === 'photo' ? w.rec.jobId : '';
+    if (busyKey) upJobBusy[busyKey] = 1;
     var settled = false, dog = null;
     function done(next) {   // exactly ONE of answer / error / watchdog frees the slot
       if (settled) return;
       settled = true; clearTimeout(dog);
       upActive = Math.max(0, upActive - 1); gsBusyEnd_();
+      if (busyKey) delete upJobBusy[busyKey];
       next();
       upPump_(); updatePill();
       if (!upActive) loadImages();
     }
     // WATCHDOG: a call that never answers must not hold its photo hostage.
     // A late answer after this is harmless — the server side is idempotent.
-    dog = setTimeout(function () { done(function () { upPark_(w); }); }, window.__UP_TIMEOUT || 120000);
+    dog = setTimeout(function () {
+      done(function () { upLog_('📶 no answer, will retry: ' + upLbl_(w.rec)); upPark_(w); });
+    }, window.__UP_TIMEOUT || 120000);
     try {
       var r = google.script.run
         .withSuccessHandler(function (res) {
-          done(function () { upSettle_(w); if (w.ok) w.ok(res); });
+          done(function () {
+            upLog_('✅ sent: ' + upLbl_(w.rec) + (w.tries ? ' (after ' + w.tries + ' retr' + (w.tries > 1 ? 'ies' : 'y') + ')' : '') +
+              (res && res.duplicate ? ' — server already had it' : ''));
+            upSettle_(w, true); if (w.ok) w.ok(res);
+          });
         })
         .withFailureHandler(function (e) {
           done(function () {
-            if (isFatalErr_(e)) { upSettle_(w); if (w.drop) w.drop(e); }
-            else upPark_(w);
+            if (isFatalErr_(e)) { upLog_('⛔ refused: ' + upLbl_(w.rec) + ' — ' + errMsg_(e), 'bad'); upSettle_(w); if (w.drop) w.drop(e); }
+            else { upLog_('📶 failed, will retry: ' + upLbl_(w.rec) + ' — ' + errMsg_(e)); upPark_(w); }
           });
         });
       r[w.rec.fn].apply(r, w.rec.args);
     } catch (e) { done(function () { upPark_(w); }); }
   }
-  /** Confirmed (or definitively refused): forget it everywhere. */
-  function upSettle_(w) {
-    outboxDel_(w.rec.key);
+  /** Confirmed (or definitively refused): forget it everywhere.
+      A photo the server CONFIRMED is kept on the device for a day, marked
+      sent — if a later refresh shows its place empty anyway, healLost_
+      sends it again by itself instead of asking staff to re-take it. */
+  function upSettle_(w, sent) {
+    if (sent && w.rec.kind === 'photo' && w.rec.fn === 'addPhotoToJob') {
+      w.rec.sentAt = Date.now(); delete w.rec.dep;
+      outboxPut_(w.rec);
+    } else outboxDel_(w.rec.key);
     delete upKeys[w.rec.key];
     var k = w.rec.kind + ':' + w.rec.jobId;
     if ((upOwed[k] || 0) > 1) upOwed[k]--; else delete upOwed[k];
   }
+  // ---- 📤 upload log: this device's own record (PC, laptop or phone), kept across restarts ----
+  function upLbl_(rec) {
+    var j = findJobAll(rec.jobId);
+    var nm = j ? (j.jobName || (j.customer !== 'Unassigned' ? j.customer : '') || j.note || '') : '';
+    var what = rec.kind === 'photo' ? 'photo #' + (Number(rec.args[1]) + 1)
+      : rec.kind === 'job' ? 'new job (photo #1)'
+      : rec.kind === 'proof' ? 'proof photo'
+      : rec.kind === 'orig' ? 'full-quality photo' : rec.kind;
+    return what + (nm ? ' · ' + String(nm).slice(0, 40) : '');
+  }
+  function upLogRead_() { try { return JSON.parse(localStorage.getItem('kilangUpLog') || '[]'); } catch (e) { return []; } }
+  function upLog_(msg, cls) {
+    try {
+      var a = upLogRead_();
+      a.push([Date.now(), msg, cls || '']);
+      if (a.length > 120) a = a.slice(-120);
+      localStorage.setItem('kilangUpLog', JSON.stringify(a));
+    } catch (e) {}
+  }
+  function openUpLog() {
+    var a = upLogRead_().reverse();
+    var n = uploadsPending + upCount_();
+    document.getElementById('uplog-sum').textContent = n
+      ? '📤 ' + n + ' upload' + (n > 1 ? 's' : '') + ' still waiting on this device' + (upParked.length ? ' (retrying)' : '')
+      : '✅ Nothing waiting — everything posted from this device has been sent';
+    document.getElementById('uplog-body').innerHTML = a.length ? a.map(function (e) {
+      return '<div class="row' + (e[2] ? ' ' + e[2] : '') + '"><span class="at">' + fmtDT(e[0]) + '</span><span>' + esc(e[1]) + '</span></div>';
+    }).join('') : '<div class="empty" style="padding:18px 4px">No uploads recorded on this device yet.</div>';
+    document.getElementById('uplog-overlay').classList.add('show');
+  }
+  function closeUpLog() { document.getElementById('uplog-overlay').classList.remove('show'); }
+
+  // ---- 🩹 self-heal: a photo the server confirmed but that is NOT there ----
+  // After every refresh, each photo this device sent in the last day is
+  // checked against the job it belongs to. Its place empty → it is sent
+  // again, quietly (the server keeps a place that is already filled, so a
+  // needless re-send can never duplicate or replace a photo).
+  var healAt = 0, HEAL_KEEP = 24 * 3600 * 1000, HEAL_TAIL = 15 * 60 * 1000;
+  function healLost_(askedAt) {
+    if (upCount_() > 0 || uploadsPending > 0) return;   // still sending: judge later
+    var now = Date.now();
+    if (now - healAt < (window.__HEAL_GAP != null ? window.__HEAL_GAP : 20000)) return;
+    healAt = now;
+    outboxAll_(function (recs) {
+      var sent = recs.filter(function (r) { return r.sentAt; });
+      sent.sort(function (a, b) { return b.sentAt - a.sentAt; });
+      var again = 0;
+      sent.forEach(function (r, n) {
+        if (now - r.sentAt > HEAL_KEEP || n >= 80) { outboxDel_(r.key); return; }
+        if (upKeys[r.key] || r.sentAt >= askedAt - 2000) return; // this answer is older than the upload
+        var j = findJobAll(r.jobId);
+        if (!j || j.uploading) return;
+        var ix = Number(r.args[1]);
+        // a place inside the list that is empty is always a loss; a list that
+        // simply ends early only counts shortly after the upload (later, the
+        // office may have removed that last photo on purpose in Edit)
+        var lost = ix < j.photoIds.length ? !j.photoIds[ix] : (now - r.sentAt < HEAL_TAIL);
+        if (!lost) return;
+        if ((r.healed || 0) >= 3) { upLog_('⛔ gave up re-sending: ' + upLbl_(r), 'bad'); outboxDel_(r.key); return; }
+        r.healed = (r.healed || 0) + 1; delete r.sentAt;
+        again++;
+        upLog_('🩹 confirmed by the server but MISSING after refresh — sending again: ' + upLbl_(r), 'heal');
+        durable_(r, function (res) {
+          if (res) { seedImage(res.photoId, r.args[2]); seedImage(res.thumbId, r.args[3]); }
+          toast('🩹 Missing photo put back');
+          refresh();
+        }, function () {});
+      });
+      if (again) { toast('🩹 ' + again + ' photo' + (again > 1 ? 's' : '') + ' went missing on the server — sending again…'); renderAll(); }
+    });
+  }
+  /** An Edit saved from THIS device is the truth now — never "heal" over it. */
+  function healForget_(jobId) {
+    outboxAll_(function (recs) {
+      recs.forEach(function (r) { if (r.sentAt && r.jobId === jobId) outboxDel_(r.key); });
+    });
+  }
+
   /** Failed for now: wait 2s, 4s, 8s … 30s max, then back in line. */
   function upPark_(w) {
     w.tries++;
@@ -5688,6 +5810,7 @@
         }, r.kind !== 'photo');
       }
       recs.forEach(function (r) {
+        if (r.sentAt) return;                                        // confirmed — kept only for healLost_
         if (upKeys[r.key]) return;                                   // this page is already on it
         if (Date.now() - (r.at || 0) > 3 * DAY) { outboxDel_(r.key); return; } // ancient leftovers
         if (r.dep && byKey[r.dep]) return;                           // starts when its job lands
@@ -5716,7 +5839,7 @@
   })();
 
   // close any modal by clicking/tapping the dark backdrop
-  ['upload-overlay', 'role-overlay', 'confirm-overlay', 'reset-overlay', 'history-overlay', 'stats-overlay', 'problem-overlay', 'menu-overlay', 'jobmenu-overlay', 'inventory-overlay', 'deliv-overlay', 'perf-overlay', 'chrono-overlay', 'raise-overlay', 'pvd-overlay', 'target-overlay', 'also-overlay'].forEach(function (id) {
+  ['upload-overlay', 'role-overlay', 'confirm-overlay', 'reset-overlay', 'history-overlay', 'stats-overlay', 'problem-overlay', 'menu-overlay', 'jobmenu-overlay', 'inventory-overlay', 'deliv-overlay', 'perf-overlay', 'chrono-overlay', 'raise-overlay', 'pvd-overlay', 'target-overlay', 'also-overlay', 'uplog-overlay'].forEach(function (id) {
     document.getElementById(id).addEventListener('click', function (e) {
       if (e.target !== this) return;
       if (id === 'role-overlay') closeRoleModal();
@@ -5735,6 +5858,7 @@
       else if (id === 'pvd-overlay') closePvd();
       else if (id === 'target-overlay') closeDefectTarget();
       else if (id === 'also-overlay') closeAlsoSend();
+      else if (id === 'uplog-overlay') closeUpLog();
       else closeUpload();
     });
   });

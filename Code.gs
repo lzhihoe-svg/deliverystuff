@@ -70,8 +70,25 @@ function ensureSetup_() {
       props.setProperty('FOLDER_ID', folder.getId());
     }
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
+}
+
+/**
+ * Release the script lock — but only AFTER every sheet write of this run
+ * is really saved.
+ *
+ * Apps Script holds sheet writes back and sends them in a batch, normally
+ * when the function ends. Releasing the lock first left a gap: the next
+ * request (already waiting for the lock) could read the sheet BEFORE our
+ * write landed, build on the old data and save it back over ours. That is
+ * how one of two photos uploaded together for the same job went missing —
+ * both calls answered "saved", one of them was overwritten a moment later.
+ * flush() closes the gap: whoever takes the lock next reads what we wrote.
+ */
+function unlock_(lock) {
+  try { SpreadsheetApp.flush(); } catch (e) {}
+  lock.releaseLock();
 }
 
 var JOB_COLS = 44; // width of one job row (see the header in ensureSetup_)
@@ -435,7 +452,7 @@ function addJob(payload) {
       ]);
     }
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   if (existing) {
     // duplicate retry: this run's photo copies are not needed
@@ -473,7 +490,7 @@ function askAgain(id, pin) {
     sh.getRange(row, 15).setValue(ts);
     return { id: id, status: 'pending', pinnedAt: ts };
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
 }
 
@@ -520,7 +537,7 @@ function undoSwipe(id) {
     }
     return { id: id, status: 'pending', pinnedAt: ts, pulledBack: pulledBack, pulledBackDefect: pulledBackDefect };
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
 }
 
@@ -589,7 +606,7 @@ function addPhotoToJob(id, index, fullB64, thumbB64) {
       sh.getRange(prow, 12).setValue(JSON.stringify(pt));
     }
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   return { id: id, index: index, photoId: pId, thumbId: tId };
 }
@@ -715,7 +732,7 @@ function editJob(id, changes, pin) {
     vals[37] = editJobName;
     job = rowToJob_(vals);
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   for (var x = 0; x < toTrash.length; x++) trashFile_(toTrash[x]);
   return job;
@@ -739,7 +756,7 @@ function deleteJob(id, pin) {
       pushProbLog_(sh, row, { k: 'delete', at: new Date().getTime(), prev: prev });
     }
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   return { ok: true, id: id };
 }
@@ -764,7 +781,7 @@ function restoreJob(id, pin) {
     sh.getRange(row, 6).setValue(prev);
     pushProbLog_(sh, row, { k: 'restore', at: new Date().getTime() });
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   return { ok: true, id: id, status: prev };
 }
@@ -816,7 +833,7 @@ function resetAll(pin) {
     if (n > 0) saveResetSnapshot_(snap);
     return { ok: true, archived: n };
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
 }
 
@@ -858,7 +875,7 @@ function undoReset(pin) {
     PropertiesService.getScriptProperties().deleteProperty('LAST_RESET');
     return { ok: true, restored: restored };
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
 }
 
@@ -904,7 +921,7 @@ function resetDone(pin) {
     if (archived > 0) saveResetSnapshot_(snap);
     return { ok: true, archived: archived, carried: carried };
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
 }
 
@@ -939,7 +956,7 @@ function updateProof(id, proofBase64, proofThumbBase64) {
     var oldOrig = sh.getRange(row, 41).getValue();
     if (oldOrig) { toTrash.push(oldOrig); sh.getRange(row, 41).setValue(''); }
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   for (var i = 0; i < toTrash.length; i++) trashFile_(toTrash[i]);
   return { id: id, proofPhotoId: proofId, proofThumbId: proofThumbId };
@@ -978,7 +995,7 @@ function saveProofOriginal(id, base64Data, mime) {
       sh.getRange(row, 41).setValue(fid);
     }
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   if (gone) { trashFile_(fid); throw new Error('This job has no proof photo'); }
   if (old) trashFile_(old);
@@ -1014,7 +1031,7 @@ function deleteProof(id) {
     sh.getRange(row, 32, 1, 2).setValues([['', '']]);
     sh.getRange(row, 34).setValue(''); // no longer Done → no longer Sent either
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   for (var i = 0; i < toTrash.length; i++) trashFile_(toTrash[i]);
   return { id: id, status: 'pending' };
@@ -1238,7 +1255,7 @@ function updateStatus(id, status, proofBase64, proofThumbBase64, pin) {
       }
     }
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   return { id: id, status: status, doneAt: doneAt, proofPhotoId: proofId, proofThumbId: proofThumbId,
            pushed: pushed, pushedDefect: pushedDefect };
@@ -1345,7 +1362,7 @@ function alsoSendDefect(id, payload) {
       }
     }
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   if (err || out.already) discard(); // this run's waybill copies are not needed
   if (err) throw new Error(err);
@@ -1403,7 +1420,7 @@ function sentBus(id, proofBase64, proofThumbBase64) {
       moveInfo = { folderId: vals[17], customer: vals[16] || 'Unassigned', createdAt: vals[7] };
     }
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   for (var i = 0; i < toTrash.length; i++) trashFile_(toTrash[i]);
   if (moveInfo) {
@@ -1462,7 +1479,7 @@ function reportProblem(id, kind, text) {
     var log = pushProbLog_(sh, row, { k: 'report', kind: mark, at: ts, text: text });
     return { id: id, problem: mark, problemAt: ts, probLog: log };
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
 }
 
@@ -1486,7 +1503,7 @@ function editProblemReport(id, text) {
     sh.getRange(row, 35).setValue(JSON.stringify(log));
     return { id: id, text: text, probLog: log };
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
 }
 
@@ -1517,7 +1534,7 @@ function deleteProblemReport(id) {
     sh.getRange(row, 24).setValue('');
     return { id: id, problem: hasSolve ? 'printed' : '', probLog: log };
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
 }
 
@@ -1611,7 +1628,7 @@ function solveProblem(id, photoB64, thumbB64) {
     // clear the current shared note — it is archived inside the solve event
     if (vals[30]) sh.getRange(row, 31).setValue('');
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   for (var i = 0; i < toTrash.length; i++) trashFile_(toTrash[i]);
   return { id: id, problem: 'printed', printedAt: ts, printPhotoId: photoId, printThumbId: thumbId,
@@ -1677,7 +1694,7 @@ function deleteSolve(id) {
       printThumbId: prevSolve ? (prevSolve.thumbId || '') : '',
       probLog: log, photoIds: photoIds, thumbIds: thumbIds, jsCount: jsCount };
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   for (var t = 0; t < toTrash.length; t++) trashFile_(toTrash[t]);
   return out;
@@ -1702,7 +1719,7 @@ function setProblemNote(id, text) {
     sh.getRange(row, 31).setValue(text);
     return { id: id, problemNote: text };
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
 }
 
@@ -1730,7 +1747,7 @@ function markDelivered(id, via, by) {
     sh.getRange(row, 32).setValue(via);
     sh.getRange(row, 33).setValue(by);
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   return { id: id, deliveredAt: ts, deliveredVia: via, deliveredBy: by };
 }
@@ -1750,7 +1767,7 @@ function removeDelivered(id) {
     sh.getRange(row, 28, 1, 3).setValues([['', '', '']]);
     sh.getRange(row, 32, 1, 2).setValues([['', '']]);
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   for (var i = 0; i < toTrash.length; i++) trashFile_(toTrash[i]);
   return { id: id, deliveredAt: '' };
@@ -1774,7 +1791,7 @@ function markSentJnt(id) {
     if (vals[5] !== 'done') throw new Error('Finish the parcel first (Done + proof), then mark Sent');
     sh.getRange(row, 34).setValue(ts);
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   return { id: id, sentAt: ts };
 }
@@ -1789,7 +1806,7 @@ function undoSentJnt(id) {
     if (row < 0) throw new Error('Job not found');
     sh.getRange(row, 34).setValue('');
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   return { id: id, sentAt: '' };
 }
@@ -1875,7 +1892,7 @@ function submitStockTake(values, by) {
       sh.appendRow([Utilities.getUuid(), ts, good[g].item, good[g].qty, 'stock count', by]);
     }
   } finally {
-    lock.releaseLock();
+    unlock_(lock);
   }
   return { ok: true, at: ts, saved: good.length };
 }

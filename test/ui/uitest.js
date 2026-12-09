@@ -3748,7 +3748,7 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   const outboxKeys = () => op.evaluate(() => new Promise(res => {
     const rq = indexedDB.open('kilangOutbox', 1);
     rq.onupgradeneeded = () => rq.result.createObjectStore('calls', { keyPath: 'key' });
-    rq.onsuccess = () => { const g = rq.result.transaction('calls').objectStore('calls').getAll(); g.onsuccess = () => res(g.result.map(r => r.kind)); };
+    rq.onsuccess = () => { const g = rq.result.transaction('calls').objectStore('calls').getAll(); g.onsuccess = () => res(g.result.filter(r => !r.sentAt).map(r => r.kind)); };
     rq.onerror = () => res(['ERR']);
   }));
   const postDelivery = async (note, files) => {
@@ -3820,6 +3820,81 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
     const r = window.__mockapi.addPhotoToJob(j.id, 1, 'again', 'again');
     return r.duplicate === true && r.photoId === before && j.photoIds[1] === before;
   }), 'repeating an upload for a filled slot keeps the photo that is there');
+
+  // ============================================================ 📸 LOST PHOTOS
+  console.log('\n-- 📸 photos of ONE job go up one at a time (never two together) --');
+  const lp_sentRecs = () => op.evaluate(() => new Promise(res => {
+    const rq = indexedDB.open('kilangOutbox', 1);
+    rq.onsuccess = () => { const g = rq.result.transaction('calls').objectStore('calls').getAll(); g.onsuccess = () => res(g.result.filter(r => r.sentAt).map(r => ({ jobId: r.jobId, ix: r.args[1], healed: r.healed || 0 }))); };
+    rq.onerror = () => res([]);
+  }));
+  await op.evaluate(() => { window.__mockfail = {}; window.__mocklat = { getAllData: 50, addPhotoToJob: 700 }; window.__mockcalls.length = 0; window.__HEAL_GAP = 0; });
+  await postDelivery('Serial-4', [IMG, IMG2, IMG3, IMG]);
+  await sleep(700);
+  await postDelivery('Serial-other', [IMG, IMG2]);
+  await sleep(4200);
+  const lp_calls = await op.evaluate(() => window.__mockcalls.filter(c => c.name === 'addPhotoToJob').map(c => c.at));
+  check(lp_calls.length === 4, 'all 4 extra photos were sent (3 + 1)');
+  check(await op.evaluate(() => {
+    const a = window.__mockdb.jobs.find(x => x.note === 'Serial-4'), b = window.__mockdb.jobs.find(x => x.note === 'Serial-other');
+    return !!(a && b && a.photoIds.filter(Boolean).length === 4 && b.photoIds.filter(Boolean).length === 2);
+  }), 'every photo landed on its job (4 + 2)');
+  // 3 uploads of 0.7s each for one job: side by side they would all start
+  // within ~0.7s; one at a time they span at least 1.4s
+  check(lp_calls.length >= 3 && Math.max.apply(null, lp_calls) - Math.min.apply(null, lp_calls) >= 1300,
+    'the same job\'s photos were spaced out, not fired together (' + (Math.max.apply(null, lp_calls) - Math.min.apply(null, lp_calls)) + 'ms from first to last)');
+  check((await outboxKeys()).length === 0 && (await lp_sentRecs()).length >= 4, 'nothing still owed; the confirmed photos are kept on the device (marked sent)');
+
+  console.log('\n-- 🩹 a photo the server confirmed but LOST comes back by itself --');
+  await op.evaluate(() => { window.__mocklat = { getAllData: 50 }; });
+  const lp_s4 = await op.evaluate(() => window.__mockdb.jobs.find(x => x.note === 'Serial-4').id);
+  // the old bug's result: the middle photo's place is empty on the server
+  await op.evaluate(id => { const j = window.__mockdb.jobs.find(x => x.id === id); j.photoIds[1] = ''; j.thumbIds[1] = ''; window.__mockcalls.length = 0; refresh(); }, lp_s4);
+  await sleep(2500);
+  check(await op.evaluate(id => { const j = window.__mockdb.jobs.find(x => x.id === id); return !!j.photoIds[1] && j.photoIds.filter(Boolean).length === 4; }, lp_s4),
+    'after a refresh the missing middle photo was sent again by itself');
+  check(await op.evaluate(() => window.__mockcalls.filter(c => c.name === 'addPhotoToJob').length) === 1, 'exactly ONE re-send — the photos that were fine were left alone');
+  await op.click('#nav-delivery'); await sleep(900);
+  check((await op.locator('#delivery-list .card').filter({ hasText: 'Serial-4' }).locator('.lost-photo').count()) === 0, 'the card shows no "photo didn\'t upload" tile');
+  // the other shape of the same loss: the list simply ends one photo early
+  await op.evaluate(id => { const j = window.__mockdb.jobs.find(x => x.id === id); j.photoIds.length = 3; j.thumbIds.length = 3; window.__mockcalls.length = 0; refresh(); }, lp_s4);
+  await sleep(2500);
+  check(await op.evaluate(id => window.__mockdb.jobs.find(x => x.id === id).photoIds.filter(Boolean).length === 4, lp_s4), 'a photo cut off the END of the list is put back too');
+  // nothing missing → nothing is re-sent, however often the page refreshes
+  await op.evaluate(() => { window.__mockcalls.length = 0; refresh(); }); await sleep(900);
+  await op.evaluate(() => refresh()); await sleep(900);
+  check(await op.evaluate(() => window.__mockcalls.filter(c => c.name === 'addPhotoToJob').length) === 0, 'with nothing missing, refreshing re-sends nothing');
+  // survives closing the browser: lost while the app was closed, healed on reopen
+  const lp_keep2 = await op.evaluate(id => { const j = window.__mockdb.jobs.find(x => x.id === id); j.photoIds[2] = ''; j.thumbIds[2] = ''; return JSON.stringify(window.__mockdb.jobs); }, lp_s4);
+  await op.reload();
+  await op.evaluate(s => { JSON.parse(s).forEach(j => window.__mockdb.jobs.push(j)); window.__HEAL_GAP = 0; }, lp_keep2);
+  await sleep(4200);
+  check(await op.evaluate(id => { const j = window.__mockdb.jobs.find(x => x.id === id); return !!(j && j.photoIds[2] && j.photoIds.filter(Boolean).length === 4); }, lp_s4),
+    'page reloaded (F5 / browser closed): the missing photo is still re-sent from the device\'s own copy');
+  // ✏️ an Edit from this device is the truth: its job is never "healed" afterwards
+  await op.evaluate(() => { setRole('admin', '1234'); }); await sleep(300);
+  await op.click('#nav-delivery'); await sleep(500);
+  await op.evaluate(id => openUpload(id), lp_s4); await sleep(400);
+  await op.evaluate(() => removePhotoG('main', 3)); await sleep(200);
+  await op.click('#btn-submit'); await sleep(1200);
+  check(await op.evaluate(id => window.__mockdb.jobs.find(x => x.id === id).photoIds.length === 3, lp_s4), 'admin removes the last photo in Edit → 3 photos');
+  await op.evaluate(() => { window.__mockcalls.length = 0; refresh(); }); await sleep(1500);
+  check(await op.evaluate(id => window.__mockdb.jobs.find(x => x.id === id).photoIds.length === 3, lp_s4) &&
+    await op.evaluate(() => window.__mockcalls.filter(c => c.name === 'addPhotoToJob').length) === 0 &&
+    (await lp_sentRecs()).filter(r => r.jobId === lp_s4).length === 0, 'the removed photo is NOT put back (the device forgot its copies of that job)');
+
+  console.log('\n-- 📤 Upload log (☰ menu) --');
+  await op.evaluate(() => openMenu()); await sleep(250);
+  check((await op.locator('#uplog-btn').count()) === 1, '☰ menu has 📤 Upload log');
+  await op.click('#uplog-btn'); await sleep(300);
+  check(await op.locator('#uplog-overlay').isVisible() && !await op.locator('#menu-overlay').isVisible(), 'it opens the log');
+  const lp_logTxt = await op.locator('#uplog-body').textContent();
+  check(lp_logTxt.indexOf('✅ sent: photo #2') >= 0 && lp_logTxt.indexOf('new job (photo #1)') >= 0, 'lists what was sent (job + each photo)');
+  check(lp_logTxt.indexOf('MISSING after refresh — sending again') >= 0 && (await op.locator('#uplog-body .row.heal').count()) >= 3, 'the re-sent photos are flagged in it');
+  check(lp_logTxt.indexOf('will retry') >= 0, 'failed tries from earlier (no signal) are in it too');
+  check((await op.locator('#uplog-sum').textContent()).indexOf('Nothing waiting') >= 0, 'top line: nothing waiting on this device');
+  await op.mouse.click(5, 5); await sleep(250);
+  check(!await op.locator('#uplog-overlay').isVisible(), 'tapping outside closes it');
   await octx.close();
   await browser.close();
 
