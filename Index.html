@@ -564,13 +564,13 @@
     .pv-clock .t { font-size: 20px; }
     .pv-clock .d { display: none; }
     .pv-upd { display: none; }
-    /* phones: the Simple-view toggle shrinks to its emoji so ✕ stays reachable */
+    /* phones: the View A / View B buttons shrink to "A" and "B" so ✕ stays reachable */
     .pv-btn-lbl { display: none; }
   }
   /* 📊 horizontal stats bar on top — SAME grid as the columns below, so
      each tile sits exactly above its own column */
   .pv-statsbar {
-    display: grid; grid-template-columns: 31.5fr 31.5fr 18.5fr 18.5fr;
+    display: grid; grid-template-columns: 35fr 35fr 15fr 15fr;
     gap: 10px; padding: 10px 12px 0;
   }
   .pv-sb {
@@ -602,10 +602,9 @@
   .pv-nb.amber b { color: #b45309; }
   .pv-nb.bad b { color: #dc2626; }
   .pv-sb.prob { border: 1.5px solid #fecaca; }
-  /* Delivery + Postage 31.5% each · Defect + Problems 18.5% each (the two
-     wide columns gave up a tenth of their width to the two slim ones) */
+  /* base (phones): Delivery 35 · Postage 35 · Defect 15 · 4th column 15 */
   .pv-grid {
-    flex: 1; display: grid; grid-template-columns: 31.5fr 31.5fr 18.5fr 18.5fr;
+    flex: 1; display: grid; grid-template-columns: 35fr 35fr 15fr 15fr;
     gap: 10px; padding: 10px 12px 12px; min-height: 0;
   }
   /* TV-safe gap: real TVs crop the picture edges (overscan), so on big
@@ -614,6 +613,11 @@
     .pv-head { padding: 12px 10px; }
     .pv-statsbar { padding: 10px 10px 0; }
     .pv-grid { padding: 10px 10px 12px; }
+    /* TV / PC: Delivery + Postage 31.5% each, Defect + the 4th column 18.5%
+       each — the two wide columns gave a tenth of their width to the slim
+       ones. (Phones keep 35/35/15/15: there the wide columns are already so
+       narrow that their cards' buttons would no longer fit.) */
+    .pv-statsbar, .pv-grid { grid-template-columns: 31.5fr 31.5fr 18.5fr 18.5fr; }
   }
   /* the slim Defect + Problems columns fit ONE card per row */
   #pv-defect .pv-grid2, #pv-test .pv-grid2, #pv-problems .pv-grid2 { grid-template-columns: 1fr; }

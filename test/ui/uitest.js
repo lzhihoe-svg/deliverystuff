@@ -2360,9 +2360,8 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   let pvVc = await pvViewCols();
   check(pvVc.a && !pvVc.b && pvVc.heads.join() === 'Delivery,Postage,Defect,Problems', 'View A (default): Delivery · Postage · Defect · Problems');
   check(pvVc.tiles.join() === 'Delivery,Postage,Defect,Problems' && pvVc.aligned, 'the top strip shows the same four, each tile above its column');
-  check(pvVc.grid.length === 4 && Math.abs(pvVc.grid[0] - pvVc.grid[1]) < 2 && Math.abs(pvVc.grid[2] - pvVc.grid[3]) < 2 &&
-    Math.abs(pvVc.grid[0] / (pvVc.grid[0] + pvVc.grid[1] + pvVc.grid[2] + pvVc.grid[3]) - 0.315) < 0.012,
-    'Delivery and Postage are 10% narrower (31.5% each), Defect and Problems wider (18.5% each)');
+  check(pvVc.grid.length === 4 && Math.abs(pvVc.grid[0] - pvVc.grid[1]) < 2 && Math.abs(pvVc.grid[2] - pvVc.grid[3]) < 2,
+    'four columns: the two wide ones equal, the two slim ones equal');
   await page.click('#pv-view-b'); await sleep(300);
   pvVc = await pvViewCols();
   check(pvVc.b && !pvVc.a && pvVc.heads.join() === 'Delivery,Postage,Defect,Test', 'View B: Delivery · Postage · Defect · Test (Test replaces Problems)');
@@ -2461,7 +2460,7 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
     'every TV card is EXACTLY the same height within its column');
   // the count bars too — one fixed line, never taller or shorter
   const barHs = await page.evaluate(() =>
-    Array.from(document.querySelectorAll('#prodview .pv-count')).map(e => e.getBoundingClientRect().height));
+    Array.from(document.querySelectorAll('#prodview .pv-count')).map(e => e.getBoundingClientRect().height).filter(h => h > 0)); // the hidden view's column has no height
   check(barHs.length >= 4 && barHs.every(h => Math.abs(h - barHs[0]) < 1) && barHs[0] <= 30,
     'every column count bar is one fixed line (' + Math.round(barHs[0]) + 'px) — perfectly aligned');
   // click a card → its DETAIL CARD: fullsize image + customer + info
@@ -3068,6 +3067,14 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
       imgs: Array.from(document.querySelectorAll('#pv-test img[data-img]')).every(i => i.getAttribute('data-vis') === '1') };
   });
   check(tp_tv.right && tp_tv.sameH && tp_tv.sameW && tp_tv.rounded, 'View B: 🧪 Test is a full column of its own, right of Defect, same size, rounded header');
+  const tp_share = await page.evaluate(() => {
+    const w = getComputedStyle(document.querySelector('#prodview .pv-grid')).gridTemplateColumns.split(' ').map(parseFloat);
+    const sum = w.reduce((a, b) => a + b, 0);
+    return w.map(x => x / sum);
+  });
+  check(tp_share.length === 4 && Math.abs(tp_share[0] - 0.315) < 0.012 && Math.abs(tp_share[1] - 0.315) < 0.012 &&
+    Math.abs(tp_share[2] - 0.185) < 0.012 && Math.abs(tp_share[3] - 0.185) < 0.012,
+    'on a TV / PC screen Delivery and Postage are 10% narrower (' + tp_share.map(x => Math.round(x * 1000) / 10 + '%').join(' · ') + ')');
   check(tp_tv.card && tp_tv.cnt.indexOf('To print') >= 0 && tp_tv.imgs, 'the test print shows in it with its own counts (pictures loading)');
   check(tp_tv.tile.indexOf('To print') >= 0 && tp_tv.tile.indexOf('Printed') >= 0, 'top strip Test tile: To print / Printed');
   check(tp_tv.sb.length === 4 && tp_tv.sb.every(h => h <= 47 && h >= 40) && new Set(tp_tv.sb).size === 1, 'top strip is ~15% shorter (' + tp_tv.sb[0] + 'px, was 54px), all tiles equal');
@@ -3706,13 +3713,20 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   })), 'big screens get the 10px TV-safe gap each side (TVs crop the picture edges)');
   // the Problems tile is the slimmest — its numbers must never clip
   check((await dpage.evaluate(() => {
-    const tiles = document.querySelectorAll('#pv-statsbar .pv-sb');
-    const tile = tiles[tiles.length - 1];
+    const tile = document.querySelector('#pv-statsbar .pv-sb.prob'); // (the last tile in the page is View B's, hidden here)
     if (!tile) return false;
     const cells = tile.querySelectorAll('.pv-nb');
     const last = cells[cells.length - 1];
     return !!last && last.getBoundingClientRect().right <= tile.getBoundingClientRect().right - 1;
   })), 'Problems tile shows BOTH numbers fully — nothing cut off');
+  await dpage.click('#pv-view-b'); await sleep(300);
+  check((await dpage.evaluate(() => {
+    const tile = document.querySelector('#pv-statsbar .pv-sb.test');
+    const cells = tile.querySelectorAll('.pv-nb');
+    const last = cells[cells.length - 1], t = tile.getBoundingClientRect();
+    return t.width > 0 && !!last && last.getBoundingClientRect().right <= t.right - 1 && cells[0].getBoundingClientRect().left >= t.left;
+  })), 'View B: the Test tile shows BOTH numbers fully too');
+  await dpage.click('#pv-view-a'); await sleep(300);
   await dpage.click('#prodview .x-close');
   await sleep(250);
 
