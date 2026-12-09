@@ -2889,10 +2889,7 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   await openOpts();
   check(await page.locator('#due-wrap').isVisible(), 'a test print can have a Ready-by');
   await page.fill('#upload-note', 'TESTPRINT front only');
-  await page.click('#btn-submit'); await sleep(300);
-  check(await page.locator('#upload-overlay').isVisible() && (await page.locator('#toast').textContent()).indexOf('Printed photo') >= 0,
-    'the Printed photo is compulsory — blocked without one');
-  await page.setInputFiles('#photos-file', [IMG]); await sleep(700);
+
   check(await page.evaluate(() => {
     const k = document.getElementById('tkind-row').getBoundingClientRect(), t = document.getElementById('tg-row').getBoundingClientRect();
     const p = document.getElementById('upload-pic').getBoundingClientRect();
@@ -2910,6 +2907,12 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   check(await page.evaluate(() => Array.from(document.querySelectorAll('#tg-row .deftype-btn.active')).map(b => b.getAttribute('data-tg')).join()) === 'yes',
     'Yes / No is one choice at a time');
   await page.fill('#upload-pic', 'Zhi Hoe');
+  // everything else is filled in — only the photo is missing
+  await page.click('#btn-submit'); await sleep(300);
+  check(await page.locator('#upload-overlay').isVisible() && (await page.locator('#toast').textContent()).indexOf('Printed photo') >= 0 &&
+    await page.evaluate(() => !window.__mockdb.jobs.some(x => x.note === 'TESTPRINT front only')),
+    'the Printed photo is compulsory — blocked without one, nothing posted');
+  await page.setInputFiles('#photos-file', [IMG]); await sleep(700);
   await page.click('#btn-submit'); await sleep(1100);
   check(await page.evaluate(() => {
     const j = window.__mockdb.jobs.find(x => x.note === 'TESTPRINT front only');
