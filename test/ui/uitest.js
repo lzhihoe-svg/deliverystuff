@@ -2255,7 +2255,8 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
     if (!b) return null;
     const col = document.getElementById('pv-defect').getBoundingClientRect(), r = b.getBoundingClientRect();
     return { n: b.querySelector('.n').textContent, l: b.querySelector('.l').textContent,
-      t: (b.querySelector('.t') || {}).textContent || '', cls: b.className,
+      t: (b.querySelector('.t') || {}).textContent || '', cls: b.className, tip: b.getAttribute('title') || '',
+      all: b.textContent.replace(/\s+/g, ' ').trim(),
       fits: r.left >= col.left - 1 && r.right <= col.right + 1 };
   });
   const setLimit = async v => {
@@ -2268,8 +2269,17 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   const tally0 = await tallyOf();
   let bn = await banner();
   check(tally0 >= 1 && bn && bn.n === String(tally0), 'Defect column shows this month\'s count (' + tally0 + ')');
-  check(bn.l.indexOf('Production defects') >= 0 && bn.l.indexOf(String(new Date().getFullYear())) >= 0,
-    'labelled "Production defects" + the month + year');
+  check(bn.all === bn.n + 'Production defects', 'the bar shows ONLY the number and "Production defects" — nothing else ("' + bn.all + '")');
+  check(await page.evaluate(() => getComputedStyle(document.querySelector('#pv-month .l')).textTransform) === 'uppercase', 'shown in capitals: PRODUCTION DEFECTS');
+  const tvFold0 = await page.evaluate(() => {
+    const h = document.getElementById('pv-test').parentElement, d = document.getElementById('pv-defect').parentElement.getBoundingClientRect();
+    const col = h.closest('.pv-col').getBoundingClientRect();
+    return { jobs: window.__kilang.jobs.test.length, folded: h.classList.contains('collapsed'), hh: h.getBoundingClientRect().height,
+      listShown: getComputedStyle(document.getElementById('pv-test')).display !== 'none', dh: d.height, colH: col.height };
+  });
+  check(tvFold0.jobs === 0 && tvFold0.folded && !tvFold0.listShown && tvFold0.hh < 60,
+    '🧪 Test has nothing → it folds down to its title bar (' + Math.round(tvFold0.hh) + 'px)');
+  check(tvFold0.dh > tvFold0.colH - tvFold0.hh - 20, '…and Defect takes the rest of the column (' + Math.round(tvFold0.dh) + ' of ' + Math.round(tvFold0.colH) + 'px)');
   check(bn.fits, 'the tally fits inside the Defect column');
   check(bn.cls.indexOf('tap') < 0 && bn.t === '', 'staff: no limit yet → just the number, not tappable');
   await page.evaluate(() => openDefectTarget()); await sleep(200);
@@ -2277,7 +2287,7 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
 
   await page.evaluate(() => { setRole('admin', '1234'); renderProdView(); }); await sleep(300);
   bn = await banner();
-  check(bn.cls.indexOf('tap') >= 0 && bn.t.indexOf('Tap to set') >= 0, 'admin is invited to set the limit');
+  check(bn.cls.indexOf('tap') >= 0 && bn.tip.indexOf('tap to change the limit') >= 0, 'admin can tap it to set the limit (hover text says so)');
   await page.locator('#pv-month').click(); await sleep(250);
   check(await page.locator('#target-overlay').isVisible(), 'admin taps the tally → limit box opens above the TV');
   await page.fill('#target-input', '-5');
@@ -2288,15 +2298,15 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
 
   await setLimit(tally0 + 10);
   bn = await banner();
-  check(bn.cls.indexOf(' ok') >= 0 && bn.t.indexOf('Reward if under ' + (tally0 + 10)) >= 0 && bn.t.indexOf('10 more') >= 0,
+  check(bn.cls.indexOf(' ok') >= 0 && bn.tip.indexOf('limit ' + (tally0 + 10)) >= 0 && bn.all === bn.n + 'Production defects',
     'safely under the limit → green, "Reward if under ' + (tally0 + 10) + ' · 10 more loses it"');
   check(await page.evaluate(() => window.__mockdb.defectTarget) === tally0 + 10, 'the limit is saved on the server');
   await page.evaluate(() => refresh()); await sleep(500);
-  check((await banner()).t.indexOf('Reward if under ' + (tally0 + 10)) >= 0, 'the limit survives a refresh');
+  check((await banner()).tip.indexOf('limit ' + (tally0 + 10)) >= 0, 'the limit survives a refresh');
 
   await setLimit(tally0 + 1);
   bn = await banner();
-  check(bn.cls.indexOf('warn') >= 0 && bn.t.indexOf('1 more') >= 0, 'one defect from losing it → amber warning');
+  check(bn.cls.indexOf('warn') >= 0 && bn.t === '', 'one defect from losing it → amber (colour only, no extra words)');
 
   // one more defect gets posted → the count moves, and the limit is hit
   await page.evaluate(() => {
@@ -2314,7 +2324,7 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   await sleep(500);
   bn = await banner();
   check(bn.n === String(tally0 + 1), 'a new 🏭 Production defect raises it');
-  check(bn.cls.indexOf('over') >= 0 && bn.t.indexOf('no reward') >= 0, 'limit reached → red, "no reward"');
+  check(bn.cls.indexOf('over') >= 0 && bn.all === bn.n + 'Production defects', 'limit reached → red (colour only)');
   await page.evaluate(() => { // take the extra one out again: later sections count the board
     ['TALLY-extra', 'TALLY-designer'].forEach(n => {
       const i = window.__mockdb.jobs.findIndex(j => j.note === n);
@@ -2328,7 +2338,7 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   await page.evaluate(() => setRole('staff', '')); await sleep(200);
   await page.evaluate(() => renderProdView()); await sleep(200);
   bn = await banner();
-  check(bn.cls.indexOf('tap') < 0 && bn.t.indexOf('Reward if under') >= 0, 'staff SEE the target but cannot change it');
+  check(bn.cls.indexOf('tap') < 0 && bn.cls.indexOf('over') < 0 && bn.cls.indexOf('warn') >= 0 && bn.tip.indexOf('tap') < 0, 'staff see the colour but cannot change the limit');
   await page.evaluate(() => { setRole('admin', '1234'); renderProdView(); }); await sleep(300);
 
   await page.locator('#pv-month').click(); await sleep(250);
@@ -2337,7 +2347,7 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
   check(!await page.locator('#target-overlay').isVisible(), 'tapping outside closes the box');
   await setLimit('');
   bn = await banner();
-  check(await page.evaluate(() => !window.__mockdb.defectTarget) && bn.t.indexOf('Tap to set') >= 0, 'empty box → limit removed');
+  check(await page.evaluate(() => !window.__mockdb.defectTarget) && bn.tip.indexOf('— limit') < 0 && !/ ok| warn| over/.test(bn.cls), 'empty box → limit removed (plain bar again)');
   await page.evaluate(r => { setRole(r, r === 'admin' ? '1234' : ''); renderProdView(); }, tallyRole); await sleep(300);
 
   // 👁️ SIMPLE VIEW — Problems column folds away, other three widen
@@ -3051,6 +3061,7 @@ async function touchDrag(cdp, x0, y0, x1, y1) {
       scrollD: getComputedStyle(document.getElementById('pv-defect')).overflowY, scrollT: getComputedStyle(document.getElementById('pv-test')).overflowY };
   });
   check(tp_tv.same && tp_tv.below && tp_tv.w && tp_tv.head.indexOf('Test') >= 0, 'TV: 🧪 Test sits UNDER 🚨 Defect in the same column');
+  check(await page.evaluate(() => !document.getElementById('pv-test').parentElement.classList.contains('collapsed')), 'Test has a job → its half is open again');
   check(Math.abs(tp_tv.dh - tp_tv.th) <= 6, 'the column is split in half (' + Math.round(tp_tv.dh) + 'px / ' + Math.round(tp_tv.th) + 'px)');
   check(tp_tv.scrollD === 'auto' && tp_tv.scrollT === 'auto', 'each half scrolls on its own');
   check(tp_tv.card && tp_tv.cnt.indexOf('To print') >= 0, 'the test print shows in the Test half with its own counts');

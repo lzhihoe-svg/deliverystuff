@@ -570,7 +570,7 @@
   /* 📊 horizontal stats bar on top — SAME grid as the columns below, so
      each tile sits exactly above its own column */
   .pv-statsbar {
-    display: grid; grid-template-columns: 35fr 35fr 15fr 15fr;
+    display: grid; grid-template-columns: 31.5fr 31.5fr 18.5fr 18.5fr;
     gap: 10px; padding: 10px 12px 0;
   }
   .pv-sb {
@@ -602,9 +602,10 @@
   .pv-nb.amber b { color: #b45309; }
   .pv-nb.bad b { color: #dc2626; }
   .pv-sb.prob { border: 1.5px solid #fecaca; }
-  /* Delivery 2.5 · Postage 2.5 · Defect 1 · Problems 1 */
+  /* Delivery + Postage 31.5% each · Defect + Problems 18.5% each (the two
+     wide columns gave up a tenth of their width to the two slim ones) */
   .pv-grid {
-    flex: 1; display: grid; grid-template-columns: 35fr 35fr 15fr 15fr;
+    flex: 1; display: grid; grid-template-columns: 31.5fr 31.5fr 18.5fr 18.5fr;
     gap: 10px; padding: 10px 12px 12px; min-height: 0;
   }
   /* TV-safe gap: real TVs crop the picture edges (overscan), so on big
@@ -625,11 +626,16 @@
     background: #fff; border-radius: 16px; box-shadow: var(--shadow); overflow: hidden;
   }
   .pv-col h3.pv-h-test { background: linear-gradient(135deg, #1e40af, #3b82f6); }
+  /* nothing to test-print → the Test half folds down to its title bar and
+     Defect gets the whole column; it opens again by itself when a job arrives */
+  .pv-half.collapsed { flex: 0 0 auto; }
+  .pv-half.collapsed .pv-list { display: none; }
+  .pv-half.collapsed h3::after { content: ' · nothing'; font-weight: 600; text-transform: none; letter-spacing: 0; opacity: .85; }
   .pv-col h3.pv-h-prob { background: linear-gradient(135deg, #b91c1c, #dc2626); }
   /* 👁️ SIMPLE VIEW — the Problems column folds away; Delivery, Postage and
      Defect widen to fill the whole TV (problem jobs still show 🚨 on their
      own cards inside those columns) */
-  .pv.simple .pv-statsbar, .pv.simple .pv-grid { grid-template-columns: 40fr 40fr 20fr; }
+  .pv.simple .pv-statsbar, .pv.simple .pv-grid { grid-template-columns: 36fr 36fr 28fr; }
   .pv.simple #pv-col-problems, .pv.simple .pv-sb.prob { display: none; }
   .pv-card2 { cursor: pointer; }
   /* click a TV card → its detail card (above the TV, below the viewer) */
@@ -662,12 +668,9 @@
     border-radius: 10px; padding: 6px 10px; margin: 2px 0 6px; text-align: left;
     background: #f1f5f9; border: 2px solid #cbd5e1; color: #334155;
   }
-  /* compact: the big number on the left, label + status stacked beside it */
+  /* compact: the big number on the left, its name beside it — nothing else */
   .pv-month .n { font-size: 40px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; flex: none; }
-  .pv-month .w { min-width: 0; flex: 1; }
-  .pv-month .l { font-size: 10.5px; font-weight: 800; line-height: 1.25;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pv-month .t { font-size: 10.5px; font-weight: 800; margin-top: 1px; line-height: 1.25; }
+  .pv-month .l { font-size: 13.5px; font-weight: 900; letter-spacing: .05em; text-transform: uppercase; line-height: 1.15; min-width: 0; }
   .pv-month.ok   { background: #dcfce7; border-color: #16a34a; color: #14532d; }
   .pv-month.warn { background: #fef3c7; border-color: #f59e0b; color: #78350f; }
   .pv-month.over { background: #fee2e2; border-color: #dc2626; color: #7f1d1d; }
@@ -3937,23 +3940,20 @@
   function defectMonthHtml_() {
     var m = state.defectMonth;
     if (!m) return '';
-    var MONS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     var n = Number(m.count) || 0, t = Number(m.target) || 0;
-    var cls = '', line = '';
-    if (!t) {
-      if (isAdmin()) line = '🎯 Tap to set this month\'s limit';
-    } else if (n >= t) {
-      cls = ' over'; line = '❌ Limit of ' + t + ' reached — no reward';
-    } else {
-      var left = t - n; // this many more defects and the reward is gone
-      cls = left <= Math.max(1, Math.ceil(t * 0.2)) ? ' warn' : ' ok';
-      line = (cls === ' warn' ? '⚠️' : '🎯') + ' Reward if under ' + t + ' · ' + left + ' more loses it';
+    // Just the number and its name. The colour still says how the month
+    // stands against the limit (green safe · amber close · red reached);
+    // the limit itself is in the hover text and in the admin's tap window.
+    var cls = '', tip = 'Production defects this month';
+    if (t) {
+      cls = n >= t ? ' over' : (t - n <= Math.max(1, Math.ceil(t * 0.2)) ? ' warn' : ' ok');
+      tip += ' — limit ' + t;
     }
-    return '<div class="pv-month' + cls + (isAdmin() ? ' tap' : '') + '" id="pv-month"' +
+    if (isAdmin()) tip += ' (tap to change the limit)';
+    return '<div class="pv-month' + cls + (isAdmin() ? ' tap' : '') + '" id="pv-month" title="' + tip + '"' +
       (isAdmin() ? ' onclick="openDefectTarget()"' : '') + '>' +
-      '<div class="n">' + n + '</div><div class="w">' +
-      '<div class="l">🏭 Production defects · ' + MONS[m.month] + ' ' + m.year + '</div>' +
-      (line ? '<div class="t">' + line + '</div>' : '') + '</div></div>';
+      '<div class="n">' + n + '</div>' +
+      '<div class="l">Production defects</div></div>';
   }
   /** Admin taps the tally → set / change / remove the monthly limit. */
   function openDefectTarget() {
@@ -4007,6 +4007,7 @@
       });
       if (!any) html += '<div class="empty" style="padding:18px 4px;font-size:14px">Nothing</div>';
       document.getElementById('pv-' + tb).innerHTML = html;
+      if (tb === 'test') document.getElementById('pv-test').parentElement.classList.toggle('collapsed', !jobs.length);
     });
     // 🚨 the Problems column — BALANCE (open, red, waiting) on top,
     // then SOLVED (green — click to see the solved picture)
